@@ -10,3 +10,6 @@ renders/
 tmp/
 *.tmp.*
 .env
+
+# local QA scratch (chromium libs, frame grabs) — not part of the deliverable
+.scratch/
