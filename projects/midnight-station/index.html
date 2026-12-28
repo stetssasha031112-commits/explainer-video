@@ -1,0 +1,1065 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Заправка в лесу · правила выживания</title>
+<style>
+  @font-face{font-family:"StorySans";src:url("./assets/fonts/inter-cyrillic-700-normal.woff2") format("woff2");font-weight:700;font-display:block;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;}
+  @font-face{font-family:"StorySans";src:url("./assets/fonts/inter-cyrillic-900-normal.woff2") format("woff2");font-weight:900;font-display:block;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;}
+  @font-face{font-family:"StorySans";src:url("./assets/fonts/inter-latin-700-normal.woff2") format("woff2");font-weight:700;font-display:block;}
+  @font-face{font-family:"StorySans";src:url("./assets/fonts/inter-latin-900-normal.woff2") format("woff2");font-weight:900;font-display:block;}
+  html,body{margin:0;background:#04060A;}
+</style>
+<script type="importmap">{"imports":{
+  "three":"/node_modules/three/build/three.module.js",
+  "three/addons/":"/node_modules/three/examples/jsm/"
+}}</script>
+</head>
+<body>
+<script type="module">
+import * as T from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { clamp, lerp, smoothstep, noise2D, createRng, Easing } from "/core/runtime/motion.js";
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   «ЗАПРАВКА В ЛЕСУ» — правила выживания · 9:16 · 1080×1920 · 24 fps · 49 s
+   Мрачный 3D-хоррор: густой туман, холодный свет, мигающий неон,
+   камера от первого лица из салона машины, пословные субтитры.
+   Всё — чистая функция от t (без Math.random / Date.now).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+await document.fonts.load('900 64px StorySans').catch(() => {});
+await document.fonts.ready.catch(() => {});
+
+const FONT = 'StorySans, Inter, "Segoe UI", Roboto, Arial, sans-serif';
+const PI = Math.PI, TAU = Math.PI * 2;
+const INK = "#05070A";
+const HILITE = "#FFE14D";
+
+const DURATION = 50;
+const RES = 0.72;            // 3D buffer scale — upscaled into the 1080×1920 compositing canvas
+
+const SHOTS = [
+  { id: "approach", t0: 0.0, t1: 9.0 },
+  { id: "booth", t0: 9.0, t1: 19.0 },
+  { id: "stranger", t0: 19.0, t1: 31.0 },
+  { id: "mirror", t0: 31.0, t1: 42.0 },
+  { id: "hand", t0: 42.0, t1: DURATION },
+];
+
+const CAPTIONS = [
+  { t0: 0.45, t1: 2.53, text: "Если ты едешь по трассе ночью" },
+  { t0: 2.63, t1: 4.52, text: "и видишь старую заправку" },
+  { t0: 4.62, t1: 6.11, text: "с мигающей вывеской —" },
+  { t0: 6.20, t1: 7.69, text: "не останавливайся." },
+  { t0: 7.79, t1: 9.28, text: "Даже если бак пустой." },
+
+  { t0: 9.55, t1: 11.16, text: "Но если ты всё же заехал," },
+  { t0: 11.26, t1: 12.68, text: "запомни три правила." },
+  { t0: 12.78, t1: 15.05, text: "Первое: не выходи из машины," },
+  { t0: 15.15, t1: 17.90, text: "пока кассир не поднимет голову." },
+
+  { t0: 19.40, t1: 21.15, text: "Второе: если к твоей двери" },
+  { t0: 21.24, t1: 22.72, text: "подойдёт незнакомец" },
+  { t0: 22.81, t1: 24.28, text: "и попросит прикурить —" },
+  { t0: 24.37, t1: 25.94, text: "не опускай стекло." },
+  { t0: 26.12, t1: 27.69, text: "Посмотри на асфальт." },
+  { t0: 27.78, t1: 29.53, text: "У него нет тени." },
+
+  { t0: 31.35, t1: 33.20, text: "Третье: взгляни в зеркало" },
+  { t0: 33.30, t1: 34.41, text: "заднего вида." },
+  { t0: 34.69, t1: 36.35, text: "Если на заднем сиденье" },
+  { t0: 36.45, t1: 37.84, text: "кто-то сидит —" },
+  { t0: 37.93, t1: 39.41, text: "не оборачивайся" },
+  { t0: 39.50, t1: 41.08, text: "и просто жми на газ." },
+
+  { t0: 41.60, t1: 43.33, text: "Но самое страшное начнётся," },
+  { t0: 43.42, t1: 45.69, text: "если ты услышишь свой голос" },
+  { t0: 45.78, t1: 46.96, text: "с заднего сиденья…" },
+];
+
+const stage = new ExplainerStage({
+  id: "midnight-station",
+  title: "Заправка в лесу · правила выживания",
+  duration: DURATION,
+  fps: 24,
+  aspect: "9:16",
+  bg: "#04060A",
+  lang: "ru",
+  events: [
+    { t: 0.2, sfx: "wind_gust", gain: 0.5 },
+    { t: 6.2, sfx: "static_burst", gain: 0.35 },
+    { t: 9.0, sfx: "thud", gain: 0.7 },
+    { t: 19.0, sfx: "thud", gain: 0.85 },
+    { t: 28.4, sfx: "sub_drop", gain: 0.75 },
+    { t: 31.0, sfx: "static_burst", gain: 0.5 },
+    { t: 42.0, sfx: "thud", gain: 0.95 },
+    { t: 46.6, sfx: "static_burst", gain: 1.0 },
+  ],
+});
+stage.meta.bgm = "horror_drone";
+
+/* ══════════════════════ 1 · RENDERER / SCENE / CAMERA ═══════════════════ */
+
+const renderer = new T.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+renderer.setPixelRatio(1);
+renderer.setSize(stage.W, stage.H, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFShadowMap;
+renderer.toneMapping = T.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.30;
+renderer.outputColorSpace = T.SRGBColorSpace;
+
+const scene = new T.Scene();
+scene.background = new T.Color(0x05080C);
+const FOG_COLOR = new T.Color(0x0D1721);
+scene.fog = new T.FogExp2(FOG_COLOR.getHex(), 0.030);
+
+const camera = new T.PerspectiveCamera(58, stage.W / stage.H, 0.05, 260);
+scene.add(camera);
+
+/* cold foggy night environment for reflections */
+function buildEnv() {
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 256;
+  const g = c.getContext("2d");
+  const sky = g.createLinearGradient(0, 0, 0, 256);
+  sky.addColorStop(0, "#070C14");
+  sky.addColorStop(0.42, "#111C27");
+  sky.addColorStop(0.5, "#1B2A36");
+  sky.addColorStop(0.56, "#080D13");
+  sky.addColorStop(1, "#020407");
+  g.fillStyle = sky; g.fillRect(0, 0, 512, 256);
+  const rad = g.createRadialGradient(120, 132, 0, 120, 132, 90);
+  rad.addColorStop(0, "rgba(255,90,60,0.55)");
+  rad.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = rad; g.fillRect(0, 0, 512, 256);
+  const rad2 = g.createRadialGradient(392, 140, 0, 392, 140, 110);
+  rad2.addColorStop(0, "rgba(120,190,255,0.35)");
+  rad2.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = rad2; g.fillRect(0, 0, 512, 256);
+  const tex = new T.CanvasTexture(c);
+  tex.mapping = T.EquirectangularReflectionMapping;
+  tex.colorSpace = T.SRGBColorSpace;
+  const pmrem = new T.PMREMGenerator(renderer);
+  const env = pmrem.fromEquirectangular(tex).texture;
+  pmrem.dispose(); tex.dispose();
+  return env;
+}
+scene.environment = buildEnv();
+scene.environmentIntensity = 0.55;
+
+/* ══════════════════════ 2 · PROCEDURAL TEXTURES ═════════════════════════ */
+
+function canvasTex(w, h, paint, { repeat = null, srgb = true } = {}) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  paint(c.getContext("2d"), w, h);
+  const tex = new T.CanvasTexture(c);
+  if (srgb) tex.colorSpace = T.SRGBColorSpace;
+  tex.anisotropy = 4;
+  if (repeat) { tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(repeat[0], repeat[1]); }
+  return tex;
+}
+function noiseFill(g, w, h, seed, count, alpha = 0.09, size = 2.4) {
+  const rng = createRng(seed);
+  for (let i = 0; i < count; i++) {
+    g.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${alpha * (0.4 + rng())})` : `rgba(0,0,0,${alpha * (0.4 + rng())})`;
+    g.fillRect(rng() * w, rng() * h, 1 + rng() * size, 1 + rng() * size);
+  }
+}
+function detailTex(size, paint, repeat = [1, 1]) {
+  return canvasTex(size, size, (g, w, h) => {
+    g.fillStyle = "#808080"; g.fillRect(0, 0, w, h);
+    paint(g, w, h);
+  }, { repeat, srgb: false });
+}
+
+const TEX = {
+  asphalt: canvasTex(512, 512, (g, w, h) => {
+    g.fillStyle = "#2A2F36"; g.fillRect(0, 0, w, h);
+    noiseFill(g, w, h, 12, 26000, 0.16, 3.0);
+  }, { repeat: [8, 24] }),
+};
+
+const BUMP = {
+  asphalt: detailTex(512, (g, w, h) => {
+    noiseFill(g, w, h, 88, 30000, 0.20, 3.2);
+    const rng = createRng(89);
+    for (let i = 0; i < 90; i++) {
+      const x = rng() * w, y = rng() * h, r = 20 + rng() * 70;
+      const rad = g.createRadialGradient(x, y, 0, x, y, r);
+      rad.addColorStop(0, `rgba(0,0,0,${0.10 + rng() * 0.10})`);
+      rad.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = rad; g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+  }, [8, 24]),
+  concrete: detailTex(512, (g, w, h) => {
+    noiseFill(g, w, h, 31, 22000, 0.15, 2.6);
+  }, [4, 4]),
+  metal: detailTex(256, (g, w, h) => {
+    const rng = createRng(77);
+    for (let i = 0; i < 700; i++) {
+      g.strokeStyle = `rgba(${rng() > 0.5 ? "255,255,255" : "0,0,0"},${0.05 + rng() * 0.1})`;
+      g.lineWidth = 0.6 + rng();
+      const y = rng() * h;
+      g.beginPath(); g.moveTo(rng() * w, y); g.lineTo(rng() * w + 30, y); g.stroke();
+    }
+  }, [2, 2]),
+};
+
+const ROUGH = {
+  asphalt: detailTex(512, (g, w, h) => {
+    g.fillStyle = "#8E8E8E"; g.fillRect(0, 0, w, h);
+    const rng = createRng(909);
+    for (let i = 0; i < 34; i++) {
+      const x = rng() * w, y = rng() * h, rx = 50 + rng() * 150, ry = 25 + rng() * 100;
+      const rad = g.createRadialGradient(x, y, 0, x, y, Math.max(rx, ry));
+      rad.addColorStop(0, "rgba(16,16,16,0.96)");
+      rad.addColorStop(0.65, "rgba(70,70,70,0.6)");
+      rad.addColorStop(1, "rgba(150,150,150,0)");
+      g.fillStyle = rad;
+      g.save(); g.translate(x, y); g.scale(1, ry / rx);
+      g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill(); g.restore();
+    }
+    noiseFill(g, w, h, 911, 12000, 0.10, 3.0);
+  }, [8, 24]),
+  concrete: detailTex(512, (g, w, h) => {
+    g.fillStyle = "#B4B4B4"; g.fillRect(0, 0, w, h);
+    noiseFill(g, w, h, 61, 9000, 0.12, 2.4);
+  }, [4, 4]),
+};
+
+const MAT = {
+  asphalt: new T.MeshStandardMaterial({
+    color: 0x5C646E, map: TEX.asphalt, bumpMap: BUMP.asphalt, bumpScale: 0.05,
+    roughnessMap: ROUGH.asphalt, roughness: 1.0, metalness: 0.62, envMapIntensity: 2.1,
+  }),
+  concrete: new T.MeshStandardMaterial({
+    color: 0x9AA0A6, bumpMap: BUMP.concrete, bumpScale: 0.03,
+    roughnessMap: ROUGH.concrete, roughness: 1.0, metalness: 0.12, envMapIntensity: 0.8,
+  }),
+  steel: new T.MeshStandardMaterial({
+    color: 0x8A939C, bumpMap: BUMP.metal, bumpScale: 0.012, roughness: 0.35, metalness: 0.9, envMapIntensity: 1.4,
+  }),
+  darkMetal: new T.MeshStandardMaterial({ color: 0x2B3138, roughness: 0.55, metalness: 0.65, envMapIntensity: 1.0 }),
+  paint: new T.MeshPhysicalMaterial({ color: 0x2A3440, roughness: 0.28, metalness: 0.7, envMapIntensity: 1.5, clearcoat: 1, clearcoatRoughness: 0.18 }),
+  plastic: new T.MeshStandardMaterial({ color: 0x15181D, roughness: 0.72, metalness: 0.08 }),
+  rubber: new T.MeshStandardMaterial({ color: 0x0C0E12, roughness: 0.95, metalness: 0.03 }),
+  fabric: new T.MeshStandardMaterial({ color: 0x23272E, roughness: 0.95, metalness: 0.02 }),
+  glass: new T.MeshPhysicalMaterial({
+    color: 0x8FB4C8, roughness: 0.06, metalness: 0.25, transparent: true, opacity: 0.14,
+    envMapIntensity: 1.8, clearcoat: 1, clearcoatRoughness: 0.05, depthWrite: false, side: T.DoubleSide,
+  }),
+  grass: new T.MeshStandardMaterial({ color: 0x121A16, roughness: 0.98, metalness: 0.0 }),
+  bark: new T.MeshStandardMaterial({ color: 0x161310, roughness: 0.96, metalness: 0.0 }),
+  paleSkin: new T.MeshStandardMaterial({ color: 0x83857C, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.3 }),
+  jacket: new T.MeshStandardMaterial({ color: 0x24282D, roughness: 0.94, metalness: 0.02, envMapIntensity: 0.45 }),
+  booth: new T.MeshStandardMaterial({ color: 0x4A5158, roughness: 0.7, metalness: 0.3, envMapIntensity: 0.9 }),
+};
+const neon = (hex, power = 1) => new T.MeshBasicMaterial({ color: new T.Color(hex).multiplyScalar(power), toneMapped: false });
+const neonTex = (tex, power = 1) => new T.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, color: new T.Color(0xffffff).multiplyScalar(power) });
+
+function box(parent, w, h, d, x, y, z, mat, o = {}) {
+  const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  if (o.rx) m.rotation.x = o.rx;
+  if (o.ry) m.rotation.y = o.ry;
+  if (o.rz) m.rotation.z = o.rz;
+  m.castShadow = o.cast !== false;
+  m.receiveShadow = o.receive !== false;
+  parent.add(m);
+  return m;
+}
+function plane(parent, w, h, x, y, z, mat, o = {}) {
+  const m = new T.Mesh(new T.PlaneGeometry(w, h), mat);
+  m.position.set(x, y, z);
+  if (o.rx !== undefined) m.rotation.x = o.rx;
+  if (o.ry !== undefined) m.rotation.y = o.ry;
+  if (o.rz !== undefined) m.rotation.z = o.rz;
+  m.castShadow = !!o.cast;
+  m.receiveShadow = o.receive !== false;
+  parent.add(m);
+  return m;
+}
+function rboxGeo(w, h, d, r = 0.02) {
+  return new RoundedBoxGeometry(w, h, d, 2, Math.max(0.004, Math.min(r, Math.min(w, h, d) * 0.48)));
+}
+
+/* ══════════════════════ 3 · WORLD ═══════════════════════════════════════ */
+
+const world = new T.Group();
+scene.add(world);
+
+/* ground + road */
+const groundMat = MAT.grass;
+const ground = plane(world, 320, 320, 0, -0.66, -40, groundMat, { rx: -PI / 2, cast: false });
+ground.receiveShadow = true;
+const road = plane(world, 13, 320, 0, -0.64, -40, MAT.asphalt, { rx: -PI / 2, cast: false });
+road.receiveShadow = true;
+
+/* worn centre dashes */
+const dashMat = new T.MeshStandardMaterial({ color: 0x565A4E, roughness: 0.85, metalness: 0.04 });
+for (let i = 0; i < 46; i++) {
+  const z = 60 - i * 5.2;
+  box(world, 0.14, 0.01, 2.0, 0, -0.633, z, dashMat, { cast: false, receive: true });
+}
+/* shoulder lines */
+for (const sx of [-6.1, 6.1]) {
+  box(world, 0.11, 0.01, 300, sx, -0.634, -40, dashMat, { cast: false, receive: true });
+}
+
+/* forest — deterministic trunks fading into the fog */
+{
+  const rng = createRng(2201);
+  const trunkGeo = new T.CylinderGeometry(0.16, 0.26, 1, 7);
+  const count = 150;
+  const inst = new T.InstancedMesh(trunkGeo, MAT.bark, count);
+  const m4 = new T.Matrix4(), q = new T.Quaternion(), pos = new T.Vector3(), scl = new T.Vector3();
+  for (let i = 0; i < count; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (8.5 + rng() * 34);
+    const z = 70 - rng() * 190;
+    const h = 7 + rng() * 13;
+    pos.set(x, -0.64 + h / 2, z);
+    q.setFromAxisAngle(new T.Vector3(0, 1, 0), rng() * TAU);
+    scl.set(0.8 + rng() * 0.9, h, 0.8 + rng() * 0.9);
+    m4.compose(pos, q, scl);
+    inst.setMatrixAt(i, m4);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  inst.castShadow = false;
+  inst.receiveShadow = false;
+  world.add(inst);
+}
+
+/* ── the station ──────────────────────────────────────────────────────── */
+const station = new T.Group();
+station.position.set(0, 0, -34);
+world.add(station);
+{
+  // canopy
+  box(station, 15, 0.36, 12, 0, 4.35, 0, MAT.darkMetal);
+  box(station, 15.3, 0.16, 12.3, 0, 4.56, 0, MAT.steel, { cast: false });
+  for (const [px, pz] of [[-6.6, -5.0], [6.6, -5.0], [-6.6, 5.0], [6.6, 5.0]]) {
+    box(station, 0.34, 4.35, 0.34, px, 2.17, pz, MAT.darkMetal);
+  }
+  // under-canopy lights
+  for (const lx of [-4.4, 0, 4.4]) {
+    const lampPanel = box(station, 1.5, 0.06, 0.5, lx, 4.14, 0, neon(0xBBD8FF, 1.5), { cast: false });
+    lampPanel.receiveShadow = false;
+  }
+  // pump island + pumps
+  box(station, 9.2, 0.18, 2.2, 0, 0.04, 0, MAT.concrete);
+  for (const px of [-3.4, 3.4]) {
+    box(station, 0.9, 1.55, 0.6, px, 0.86, 0, MAT.paint);
+    box(station, 0.62, 0.34, 0.06, px, 1.28, 0.32, neon(0x9FC6E8, 0.45), { cast: false });
+  }
+  // shop building behind
+  box(station, 10, 3.3, 6, 8.6, 1.65, -6.4, MAT.concrete);
+  plane(station, 5.4, 1.5, 8.6, 1.9, -3.34, neon(0xE8C48A, 0.55), { cast: false });
+  box(station, 10.4, 0.24, 6.4, 8.6, 3.4, -6.4, MAT.darkMetal, { cast: false });
+}
+
+/* neon sign on a pole — the flickering thing from the script */
+const signLight = new T.PointLight(0xFF3B32, 46, 34, 2);
+signLight.position.set(-6.4, 5.4, -30);
+station.add(signLight);
+let signMesh, signMesh2;
+{
+  const signTex = canvasTex(1024, 384, (g, w, h) => {
+    g.fillStyle = "rgba(0,0,0,0)"; g.fillRect(0, 0, w, h);
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `900 130px ${FONT}`;
+    g.shadowColor = "rgba(255,60,50,0.95)"; g.shadowBlur = 40;
+    g.fillStyle = "#FF6B5E";
+    g.fillText("ЗАПРАВКА", w / 2, 132);
+    g.shadowColor = "rgba(120,220,255,0.9)"; g.shadowBlur = 32;
+    g.fillStyle = "#BFEFFF";
+    g.font = `900 108px ${FONT}`;
+    g.fillText("24", w / 2, 268);
+  });
+  box(station, 0.3, 6.2, 0.3, -6.4, 3.1, -5.0, MAT.darkMetal);
+  box(station, 5.4, 0.16, 0.5, -6.4, 3.9, -5.0, MAT.darkMetal, { cast: false });
+  signMesh = plane(station, 5.2, 1.95, -6.4, 5.95, -4.7, neonTex(signTex, 2.1), { cast: false });
+  signMesh2 = plane(station, 5.2, 1.95, -6.4, 5.95, -4.86, neonTex(signTex, 1.0), { cast: false, receive: false });
+  signMesh2.rotation.y = PI;
+}
+
+/* street lamps with visible cones */
+const lampLights = [];
+function streetLamp(x, z, height = 6.4, shadowCaster = false) {
+  box(world, 0.2, height, 0.2, x, height / 2 - 0.64, z, MAT.darkMetal);
+  box(world, 1.5, 0.16, 0.3, x + (x > 0 ? -0.7 : 0.7), height - 0.66, z, MAT.darkMetal, { cast: false });
+  const head = box(world, 0.9, 0.18, 0.42, x + (x > 0 ? -1.4 : 1.4), height - 0.76, z, neon(0xFFD9A0, 2.2), { cast: false });
+  head.receiveShadow = false;
+  const sp = new T.SpotLight(0xFFD9AE, 175, 24, 0.72, 0.65, 1.7);
+  sp.position.set(x + (x > 0 ? -1.4 : 1.4), height - 0.8, z);
+  sp.target.position.set(x + (x > 0 ? -2.6 : 2.6), -0.6, z + 0.4);
+  world.add(sp.target);
+  sp.castShadow = !!shadowCaster;
+  sp.shadow.mapSize.set(512, 512);
+  sp.shadow.bias = -0.0015;
+  sp.shadow.normalBias = 0.04;
+  sp.shadow.radius = 3;
+  world.add(sp);
+  lampLights.push(sp);
+  return sp;
+}
+streetLamp(-7.4, -12.5);
+streetLamp(7.6, -18.0);
+streetLamp(-4.1, -0.9, 5.9, true);
+
+/* ── cashier booth (the silhouette inside) ────────────────────────────── */
+const booth = new T.Group();
+booth.position.set(-4.6, 0, -9.2);
+booth.rotation.y = 0.32;
+world.add(booth);
+let boothFigure;
+{
+  box(booth, 2.5, 0.3, 2.5, 0, 0.16, 0, MAT.concrete);
+  // frame
+  for (const [fx, fz] of [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]]) {
+    box(booth, 0.12, 2.5, 0.12, fx, 1.42, fz, MAT.booth);
+  }
+  box(booth, 2.7, 0.16, 2.7, 0, 2.78, 0, MAT.darkMetal);
+  // glass walls (dirty)
+  const glassMat = new T.MeshPhysicalMaterial({
+    color: 0x93A9B4, roughness: 0.28, metalness: 0.1, transparent: true, opacity: 0.26,
+    envMapIntensity: 1.2, clearcoat: 0.8, clearcoatRoughness: 0.3,
+  });
+  plane(booth, 2.4, 2.3, 0, 1.45, 1.19, glassMat, { cast: false });
+  plane(booth, 2.4, 2.3, -1.19, 1.45, 0, glassMat, { ry: PI / 2, cast: false });
+  plane(booth, 2.4, 2.3, 1.19, 1.45, 0, glassMat, { ry: -PI / 2, cast: false });
+  box(booth, 2.4, 0.08, 0.2, 0, 1.05, 0.95, MAT.booth); // counter edge
+  // interior: dim light + seated silhouette, head down
+  const boothLight = new T.PointLight(0xFFE0B0, 3.4, 5, 2);
+  boothLight.position.set(0, 2.2, 0);
+  booth.add(boothLight);
+  boothFigure = new T.Group();
+  boothFigure.position.set(0.1, 0.34, -0.05);
+  booth.add(boothFigure);
+  const torso = new T.Mesh(new T.CapsuleGeometry(0.26, 0.5, 6, 14), MAT.jacket);
+  torso.position.y = 0.62;
+  boothFigure.add(torso);
+  const head = new T.Mesh(new T.SphereGeometry(0.19, 20, 16), MAT.paleSkin);
+  head.position.set(0, 1.03, 0.05);
+  head.rotation.x = 0.75;                 // head down, motionless
+  boothFigure.add(head);
+  const shoulderL = new T.Mesh(new T.CapsuleGeometry(0.09, 0.34, 5, 10), MAT.jacket);
+  shoulderL.position.set(-0.3, 0.72, 0.04); shoulderL.rotation.z = 0.5;
+  boothFigure.add(shoulderL);
+  const shoulderR = shoulderL.clone(); shoulderR.position.x = 0.3; shoulderR.rotation.z = -0.5;
+  boothFigure.add(shoulderR);
+}
+
+/* ── the stranger (no shadow) ─────────────────────────────────────────── */
+const stranger = new T.Group();
+stranger.position.set(-2.35, 0, -2.15);
+world.add(stranger);
+{
+  for (const sx of [-1, 1]) {
+    const leg = new T.Mesh(new T.CapsuleGeometry(0.105, 0.92, 5, 12), MAT.jacket);
+    leg.position.set(sx * 0.13, 0.5, 0);
+    leg.castShadow = false;
+    stranger.add(leg);
+    const shoe = new T.Mesh(new T.BoxGeometry(0.17, 0.09, 0.36), MAT.rubber);
+    shoe.position.set(sx * 0.13, 0.06, 0.05);
+    stranger.add(shoe);
+  }
+  const torso = new T.Mesh(new T.CapsuleGeometry(0.23, 1.0, 6, 14), MAT.jacket);
+  torso.position.y = 1.5; torso.castShadow = false;
+  stranger.add(torso);
+  const collar = new T.Mesh(new T.TorusGeometry(0.19, 0.06, 8, 18), MAT.jacket);
+  collar.position.y = 1.98; collar.rotation.x = PI / 2; collar.castShadow = false;
+  stranger.add(collar);
+  const neck = new T.Mesh(new T.CylinderGeometry(0.07, 0.08, 0.18, 12), MAT.paleSkin);
+  neck.position.y = 2.06; neck.castShadow = false;
+  stranger.add(neck);
+  const head = new T.Mesh(new T.SphereGeometry(0.185, 24, 18), MAT.paleSkin);
+  head.position.y = 2.25;
+  head.scale.set(0.92, 1.3, 0.92);
+  head.castShadow = false;
+  stranger.add(head);
+  // deep black eye sockets, no other features
+  for (const sx of [-1, 1]) {
+    const socket = new T.Mesh(new T.SphereGeometry(0.042, 12, 10), new T.MeshBasicMaterial({ color: 0x05040A }));
+    socket.position.set(sx * 0.062, 2.27, 0.158);
+    socket.scale.set(1.05, 1.25, 0.55);
+    stranger.add(socket);
+  }
+  for (const sx of [-1, 1]) {
+    const arm = new T.Mesh(new T.CapsuleGeometry(0.08, 1.0, 5, 12), MAT.jacket);
+    arm.position.set(sx * 0.325, 1.4, 0.02);
+    arm.rotation.z = sx * 0.06;
+    arm.castShadow = false;
+    stranger.add(arm);
+  }
+  stranger.visible = false;
+}
+
+/* ── car interior (camera rides inside) ───────────────────────────────── */
+const car = new T.Group();
+scene.add(car);
+car.position.set(0.55, 0, 0.2);   // parked on the right lane
+let mirrorGroup, ghost, ghostEyes = [], handGroup, mirrorPlane;
+
+/* ── the mirror is a real reflection: second camera → render target → UV-flipped ── */
+const MIRROR_W = 448, MIRROR_H = 144;
+const mirrorRT = new T.WebGLRenderTarget(MIRROR_W, MIRROR_H, { type: T.HalfFloatType });
+mirrorRT.texture.repeat.set(-1, 1);
+mirrorRT.texture.offset.set(1, 0);
+mirrorRT.texture.wrapS = T.RepeatWrapping;
+const mirrorCam = new T.PerspectiveCamera(15, MIRROR_W / MIRROR_H, 0.05, 60);
+mirrorCam.rotation.order = "YXZ";
+const mirrorMat = new T.MeshBasicMaterial({ map: mirrorRT.texture, toneMapped: true });
+{
+  const bodyDark = MAT.plastic;
+  const trim = new T.MeshStandardMaterial({ color: 0x1C2229, roughness: 0.62, metalness: 0.3, envMapIntensity: 0.7 });
+  // floor pan
+  box(car, 1.9, 0.06, 3.4, 0, -0.7, 0, bodyDark, { receive: true });
+  // dashboard: a low slab far ahead so the road stays visible
+  box(car, 1.84, 0.36, 0.62, 0, -0.52, -0.94, trim);
+  box(car, 1.86, 0.22, 0.24, 0, -0.3, -1.2, trim, { cast: false });
+  // instrument binnacle + its glow on the dash top
+  box(car, 0.5, 0.13, 0.14, -0.45, -0.3, -0.84, bodyDark, { cast: false });
+  plane(car, 0.4, 0.1, -0.45, -0.298, -0.76, neon(0x2E6FA8, 0.75), { rx: -PI / 2, cast: false });
+  // centre console
+  box(car, 0.34, 0.2, 0.95, 0, -0.54, 0.02, trim, { cast: false });
+  // windshield: open, tilted, only glass
+  plane(car, 1.95, 1.2, 0, 0.54, -1.46, MAT.glass, { rx: -0.26, cast: false });
+  for (const sx of [-1, 1]) {
+    box(car, 0.07, 1.24, 0.1, sx * 0.99, 0.52, -1.4, bodyDark, { rz: sx * 0.15 });
+    box(car, 0.13, 0.58, 2.05, sx * 1.04, -0.4, -0.1, bodyDark, { cast: false });   // door sill below the glassline
+    plane(car, 1.95, 0.74, sx * 1.045, 0.4, -0.26, MAT.glass, { ry: sx * PI / 2, cast: false });
+    box(car, 0.13, 1.0, 0.14, sx * 1.03, 0.44, 0.88, bodyDark, { cast: false });     // B-pillar
+  }
+  box(car, 2.14, 0.09, 2.35, 0, 1.04, -0.32, bodyDark, { cast: false });             // headliner
+  // front seats sit behind the eye point
+  for (const sx of [-1, 1]) {
+    box(car, 0.62, 0.15, 0.6, sx * 0.48, -0.57, 0.36, MAT.fabric);
+    box(car, 0.62, 0.86, 0.15, sx * 0.48, -0.06, 0.7, MAT.fabric, { rx: -0.16 });
+    box(car, 0.34, 0.2, 0.12, sx * 0.48, 0.5, 0.76, MAT.fabric, { cast: false });
+  }
+  // rear bench
+  box(car, 1.8, 0.15, 0.6, 0, -0.57, 1.56, MAT.fabric);
+  box(car, 1.8, 0.7, 0.16, 0, -0.1, 1.9, MAT.fabric, { rx: -0.12 });
+  // steering wheel, low in frame
+  const wheel = new T.Mesh(new T.TorusGeometry(0.17, 0.025, 8, 26), MAT.rubber);
+  wheel.position.set(-0.45, -0.36, -0.68);
+  wheel.rotation.x = 1.28;
+  car.add(wheel);
+  box(car, 0.62, 0.045, 0.045, -0.45, -0.37, -0.63, MAT.rubber, { rz: 0.26, cast: false });
+  // rear-view mirror
+  mirrorGroup = new T.Group();
+  mirrorGroup.position.set(-0.02, 0.86, -1.04);
+  car.add(mirrorGroup);
+  box(mirrorGroup, 0.46, 0.17, 0.055, 0, 0, 0, MAT.plastic, { cast: false });
+  mirrorPlane = plane(mirrorGroup, 0.42, 0.135, 0, 0, 0.031, mirrorMat, { cast: false });
+  box(mirrorGroup, 0.05, 0.2, 0.05, 0, 0.16, -0.02, MAT.plastic, { cast: false });
+  // dome light above our head
+  box(car, 0.3, 0.03, 0.16, 0, 1.0, 0.06, MAT.plastic, { cast: false });
+  plane(car, 0.24, 0.1, 0, 0.985, 0.06, neon(0xFFD9A8, 0.55), { rx: PI / 2, cast: false });
+
+  // instrument glow + a whisper of cabin fill so the trim never reads as a black slab
+  const cabinFill = new T.PointLight(0x9FB8D8, 1.5, 3.6, 2);
+  cabinFill.position.set(0, 0.72, 0.5);
+  car.add(cabinFill);
+
+  /* the thing on the back seat */
+  ghost = new T.Group();
+  ghost.position.set(0.18, -0.2, 1.42);
+  ghost.rotation.y = PI;              // faces the driver, so the eyes land in the mirror
+  car.add(ghost);
+  const gTorso = new T.Mesh(new T.CapsuleGeometry(0.2, 0.5, 6, 14), new T.MeshStandardMaterial({ color: 0x0B0D11, roughness: 0.95 }));
+  gTorso.position.y = 0.42; ghost.add(gTorso);
+  const gHead = new T.Mesh(new T.SphereGeometry(0.155, 20, 16), new T.MeshStandardMaterial({ color: 0x121418, roughness: 0.95, metalness: 0 }));
+  gHead.position.set(0, 0.78, 0.02); ghost.add(gHead);
+  for (const sx of [-1, 1]) {
+    const eye = new T.Mesh(new T.SphereGeometry(0.042, 16, 12),
+      new T.MeshBasicMaterial({ color: 0xF2F7FF, toneMapped: false }));
+    eye.position.set(sx * 0.062, 0.79, 0.152);
+    eye.scale.set(1, 1.15, 0.7);
+    ghost.add(eye);
+    ghostEyes.push(eye);
+    const halo = new T.Sprite(new T.SpriteMaterial({
+      map: canvasTex(128, 128, (g) => {
+        const rad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+        rad.addColorStop(0, "rgba(220,240,255,1)");
+        rad.addColorStop(0.35, "rgba(150,200,255,0.45)");
+        rad.addColorStop(1, "rgba(120,180,255,0)");
+        g.fillStyle = rad; g.fillRect(0, 0, 128, 128);
+      }),
+      transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: 0.6,
+    }));
+    halo.scale.set(0.15, 0.15, 1);
+    halo.position.set(sx * 0.062, 0.79, 0.17);
+    ghost.add(halo);
+  }
+
+  ghost.visible = false;
+
+  /* the hand that reaches over the shoulder */
+  handGroup = new T.Group();
+  const handMat = new T.MeshStandardMaterial({ color: 0xB9BCB2, roughness: 0.72, metalness: 0.0, envMapIntensity: 0.9, emissive: 0x2A3138, emissiveIntensity: 1 });
+  const sleeve = new T.Mesh(new T.CapsuleGeometry(0.062, 0.62, 6, 14), MAT.jacket);
+  sleeve.position.y = -0.34;
+  handGroup.add(sleeve);
+  const wrist = new T.Mesh(new T.CapsuleGeometry(0.043, 0.16, 5, 12), handMat);
+  wrist.position.y = -0.68;
+  handGroup.add(wrist);
+  const palm = new T.Mesh(rboxGeo(0.1, 0.13, 0.042, 0.02), handMat);
+  palm.position.y = -0.82;
+  handGroup.add(palm);
+  for (let f = 0; f < 4; f++) {
+    const finger = new T.Mesh(new T.CapsuleGeometry(0.0135, 0.062 + (1 - Math.abs(f - 1.4) / 2) * 0.026, 4, 8), handMat);
+    finger.position.set(-0.036 + f * 0.024, -0.905, 0.004);
+    finger.rotation.z = (f - 1.5) * 0.14;
+    finger.rotation.x = -0.18;
+    handGroup.add(finger);
+  }
+  const thumb = new T.Mesh(new T.CapsuleGeometry(0.016, 0.06, 4, 8), handMat);
+  thumb.position.set(0.058, -0.845, 0.012);
+  thumb.rotation.z = 0.85;
+  handGroup.add(thumb);
+
+  car.add(handGroup);
+  handGroup.visible = false;
+}
+
+/* headlights (from the car nose) + faint cones */
+const headlights = [];
+{
+  for (const sx of [-0.62, 0.62]) {
+    const hl = new T.SpotLight(0xEAF2FF, 420, 46, 0.52, 0.6, 1.45);
+    hl.position.set(sx + 0.55, -0.08, -1.6);
+    hl.target.position.set(sx * 1.6 + 0.55, -0.55, -22);
+    world.add(hl.target);
+    hl.castShadow = false;
+    world.add(hl);
+    headlights.push(hl);
+    const coneMat = new T.MeshBasicMaterial({
+      color: 0xCFE4FF, transparent: true, opacity: 0.028, depthWrite: false,
+      blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false,
+    });
+    const cone = new T.Mesh(new T.ConeGeometry(3.6, 22, 18, 1, true), coneMat);
+    cone.position.set(sx + 0.55, -0.35, -12.4);
+    cone.rotation.x = -PI / 2;
+    world.add(cone);
+  }
+  // dim ambient spill from under the canopy
+  const canopyFill = new T.PointLight(0xBBD8FF, 90, 34, 2);
+  canopyFill.position.set(0, 4.0, -34);
+  world.add(canopyFill);
+  const moon = new T.DirectionalLight(0x86A6D8, 0.28);
+  moon.position.set(-14, 26, -40);
+  world.add(moon);
+  const amb = new T.HemisphereLight(0x25323F, 0x05070A, 0.30);
+  world.add(amb);
+}
+
+/* drifting mist sheets for depth */
+const mists = [];
+{
+  const rng = createRng(551);
+  const mistTex = canvasTex(256, 256, (g) => {
+    const rad = g.createRadialGradient(128, 128, 10, 128, 128, 126);
+    rad.addColorStop(0, "rgba(150,180,200,0.55)");
+    rad.addColorStop(0.55, "rgba(120,150,175,0.22)");
+    rad.addColorStop(1, "rgba(90,120,150,0)");
+    g.fillStyle = rad; g.fillRect(0, 0, 256, 256);
+  });
+  for (let i = 0; i < 8; i++) {
+    const sp = new T.Sprite(new T.SpriteMaterial({
+      map: mistTex, transparent: true, depthWrite: false, opacity: 0.16,
+      blending: T.AdditiveBlending, toneMapped: false,
+    }));
+    const z = -6 - rng() * 52;
+    sp.position.set((rng() - 0.5) * 34, 0.6 + rng() * 3.4, z);
+    sp.scale.setScalar(8 + rng() * 12);
+    sp.userData = { baseX: sp.position.x, speed: 0.25 + rng() * 0.5, phase: rng() * TAU, baseOp: 0.05 + rng() * 0.1 };
+    world.add(sp);
+    mists.push(sp);
+  }
+}
+
+/* ══════════════════════ 4 · CAMERA DIRECTION ════════════════════════════ */
+
+const ease = Easing.easeInOutCubic;
+const EYE = new T.Vector3(0.12, 0.40, 0.66);   // driver's eye point in the cabin
+
+function currentShot(t) {
+  for (let i = SHOTS.length - 1; i >= 0; i--) if (t >= SHOTS[i].t0) return SHOTS[i];
+  return SHOTS[0];
+}
+
+/* handheld drift, always running */
+function shake(t, amp = 1) {
+  return {
+    yaw: (noise2D(t * 0.55, 1.7, 21) * 0.010 + noise2D(t * 2.7, 4.1, 7) * 0.0035) * amp,
+    pitch: (noise2D(3.3, t * 0.5, 33) * 0.008 + noise2D(9.2, t * 2.9, 12) * 0.003) * amp,
+    roll: noise2D(t * 0.8, 6.6, 44) * 0.006 * amp,
+  };
+}
+
+function directShot(shot, t, p, st) {
+  const k = ease(p);
+  let fov = 58;
+  car.visible = true;
+  ghost.visible = false;
+  handGroup.visible = false;
+  stranger.visible = false;
+  world.position.z = 0;
+  camera.position.copy(EYE);
+  let yaw = 0, pitch = 0, roll = 0, amp = 1;
+
+  switch (shot.id) {
+    case "approach": {
+      // the world slides toward us — the car creeps up the road
+      world.position.z = lerp(-26, 0, ease(clamp(p * 1.02, 0, 1)));
+      fov = lerp(62, 50, k);
+      yaw = lerp(-0.02, 0.01, k);
+      pitch = lerp(-0.04, -0.02, k);
+      amp = 0.75;
+      break;
+    }
+    case "booth": {
+      world.position.z = 0;
+      fov = lerp(46, 30, k);                    // slow push into the booth
+      camera.position.set(0.12, 0.40, 0.64);
+      yaw = lerp(0.38, 0.46, k);
+      pitch = lerp(0.01, 0.03, k);
+      amp = 0.55;
+      break;
+    }
+    case "stranger": {
+      world.position.z = 0;
+      fov = lerp(52, 48, k);
+      camera.position.set(0.12, 0.4, 0.62);
+      yaw = lerp(0.62, 0.74, ease(clamp(p * 1.3, 0, 1)));
+      // first his face, then the wet asphalt where his shadow should be
+      pitch = lerp(0.30, -0.26, ease(clamp((t - 26.3) / 3.3, 0, 1)));
+      stranger.visible = true;
+      // slow head raise: purely a scale/position cue, the figure stays still
+      stranger.position.set(-2.35, 0, -2.15 + Math.sin(t * 0.4) * 0.02);
+      amp = 0.7;
+      break;
+    }
+    case "mirror": {
+      world.position.z = 0;
+      // we sit low behind the wheel and stare into the mirror
+      const m = ease(clamp((t - 30.9) / 2.4, 0, 1));
+      fov = lerp(56, 48, k);
+      camera.position.set(0.14, lerp(0.44, 0.52, m), lerp(0.66, 0.34, m));
+      yaw = lerp(-0.36, -0.27, m);
+      pitch = lerp(-0.02, 0.1, m);
+      amp = 0.45;
+      ghost.visible = true;
+      // the eyes fade up slowly in the glass
+      const glow = clamp((t - 33.4) / 2.6, 0, 1);
+      for (let i = 0; i < ghostEyes.length; i++) {
+        ghostEyes[i].material.color.setScalar(0.25 + glow * 0.95);
+        ghostEyes[i].scale.setScalar(0.5 + glow * 0.62);
+      }
+      break;
+    }
+    case "hand": {
+      world.position.z = 0;
+      fov = lerp(50, 56, k);
+      camera.position.set(0.12, lerp(0.4, 0.36, k), 0.62);
+      // the head turns slowly toward the driver's window
+      const look = ease(clamp((t - 41.8) / 2.8, 0, 1));
+      yaw = lerp(0.06, 0.15, look);
+      pitch = lerp(0.02, -0.05, look);
+      roll = lerp(0, 0.04, k);
+      handGroup.visible = t > 42.15;
+      // pale fingers slide in from the dark behind the seat and hover at the shoulder
+      const reach = clamp((t - 42.15) / 3.1, 0, 1);
+      const settle = ease(reach);
+      handGroup.position.set(
+        lerp(0.5, -0.99, settle),    // in from behind the right shoulder, across the lens
+        lerp(0.98, 0.42, settle),
+        lerp(1.72, -0.02, settle)
+      );
+      handGroup.rotation.set(lerp(1.24, 1.16, settle), lerp(-0.75, -0.5, settle), lerp(-0.3, 0.26, settle));
+      // and then it comes for us
+      const lunge = ease(clamp((t - 47.1) / 0.85, 0, 1));
+      handGroup.position.x += 0.14 * lunge;
+      handGroup.position.y += 0.1 * lunge;
+      handGroup.position.z += 0.42 * lunge;
+      handGroup.scale.setScalar(1 + 0.15 * lunge);
+      amp = lerp(1.0, 1.6, k);
+      break;
+    }
+  }
+
+  const sh = shake(t, amp);
+  camera.rotation.set(0, 0, 0);
+  camera.rotation.order = "YXZ";
+  camera.rotation.y = yaw + sh.yaw;
+  camera.rotation.x = pitch + sh.pitch;
+  camera.rotation.z = roll + sh.roll;
+  if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  return { shot };
+}
+
+/* ══════════════════════ 5 · NEON / LIGHT LIFE ═══════════════════════════ */
+
+function flicker(t, seed, base = 1, depth = 1) {
+  const n = noise2D(t * 7.3 + seed, seed * 3.1, 91);
+  const spike = Math.sin(t * 31.0 + seed) * Math.sin(t * 12.7 + seed * 2) > 0.72 ? 0.25 : 1;
+  return base * (1 - depth * 0.5 * (0.5 + n * 0.5)) * spike;
+}
+
+/* ══════════════════════ 6 · POST (2D): grain, vignette, CA, static ══════ */
+
+const grainTile = (() => {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 256;
+  const g = c.getContext("2d");
+  const img = g.createImageData(256, 256);
+  const rng = createRng(9);
+  for (let i = 0; i < 256 * 256; i++) {
+    const v = 120 + rng() * 135;
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 40 + rng() * 40;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new T.CanvasTexture(c);
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  return t;
+})();
+
+const staticTile = (() => {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 256;
+  const g = c.getContext("2d");
+  const img = g.createImageData(256, 256);
+  const rng = createRng(41);
+  for (let i = 0; i < 256 * 256; i++) {
+    const v = rng() * 255;
+    img.data[i * 4] = v * 0.92; img.data[i * 4 + 1] = v * 0.95; img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+})();
+
+function drawPost(ctx, t, st, staticAmt) {
+  const W = st.W, H = st.H;
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H * 0.46, H * 0.18, W / 2, H * 0.5, H * 0.78);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(0.62, "rgba(2,5,9,0.28)");
+  vg.addColorStop(1, "rgba(1,3,6,0.86)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
+  // cold shadow / warm highlight grade
+  ctx.globalCompositeOperation = "soft-light";
+  const grd = ctx.createLinearGradient(0, 0, 0, H);
+  grd.addColorStop(0, "rgba(60,120,170,0.35)");
+  grd.addColorStop(0.55, "rgba(20,30,45,0.12)");
+  grd.addColorStop(1, "rgba(120,80,40,0.22)");
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = "source-over";
+  // grain
+  ctx.save();
+  ctx.globalAlpha = 0.10;
+  const ox = Math.floor(noise2D(t * 13, 1, 5) * 128 + 128);
+  const oy = Math.floor(noise2D(2, t * 11, 6) * 128 + 128);
+  ctx.translate(-ox, -oy);
+  const pat = ctx.createPattern(grainTile.image, "repeat");
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, W + 256, H + 256);
+  ctx.restore();
+  // scanline shimmer
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.fillStyle = "#000";
+  for (let y = (t * 140) % 6; y < H; y += 6) ctx.fillRect(0, y, W, 2);
+  ctx.restore();
+  // tape static
+  if (staticAmt > 0.001) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, staticAmt);
+    const s = staticTile;
+    for (let i = 0; i < 6; i++) {
+      const sx = Math.floor(noise2D(t * 40 + i, i * 3, 7) * 128 + 128);
+      const sy = Math.floor(noise2D(i * 5, t * 37, 8) * 128 + 128);
+      const h = H / 6 + 20;
+      ctx.drawImage(s, sx, sy, 256, 256, -10, i * (H / 6) - 10 + noise2D(t * 20, i, 3) * 12, W + 20, h);
+    }
+    ctx.restore();
+  }
+}
+
+/* ══════════════════════ 7 · CAPTIONS ════════════════════════════════════ */
+
+function captionAt(t) {
+  for (const c of CAPTIONS) if (t >= c.t0 && t <= c.t1) return c;
+  return null;
+}
+function chunkWords(text) {
+  const words = text.split(" ");
+  const chunks = [];
+  for (let i = 0; i < words.length; i += 2) {
+    const w = words.slice(i, i + 2);
+    if (i + 2 < words.length && w.length === 2) {
+      // keep 2 words unless one is very long
+      chunks.push(w.join(" "));
+    } else {
+      chunks.push(w.join(" "));
+    }
+  }
+  return chunks;
+}
+function drawCaptions(ctx, t, st) {
+  const cap = captionAt(t);
+  if (!cap) return;
+  const words = cap.text.split(" ");
+  const chunks = chunkWords(cap.text);
+  const totalLetters = words.reduce((a, w) => a + w.length, 0);
+  const span = cap.t1 - cap.t0;
+  // which chunk is on screen: two chunks visible at a time reads best vertically
+  let acc = 0;
+  const timed = words.map((w) => {
+    const start = cap.t0 + (acc / totalLetters) * span;
+    acc += w.length;
+    const end = cap.t0 + (acc / totalLetters) * span;
+    return { w, start, end };
+  });
+  // build lines of 2 words
+  const perLine = timed.length > 4 ? 3 : 2;
+  const lines = [];
+  for (let i = 0; i < timed.length; i += perLine) lines.push(timed.slice(i, i + perLine));
+  const size = st.isPortrait ? 96 : 76;
+  const lineH = size * 1.16;
+  const cy = st.H * 0.60;
+  const top = cy - ((lines.length - 1) * lineH) / 2;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `900 ${size}px ${FONT}`;
+  ctx.lineJoin = "round";
+  lines.forEach((line, li) => {
+    const total = line.reduce((a, x) => a + ctx.measureText(x.w + " ").width, 0);
+    let x = st.W / 2 - total / 2;
+    const y = top + li * lineH;
+    line.forEach((item, wi) => {
+      const wText = item.w + (wi < line.length - 1 ? " " : "");
+      const wWidth = ctx.measureText(wText).width;
+      const cx = x + wWidth / 2;
+      const active = t >= item.start && t < item.end;
+      const spoken = t >= item.end;
+      ctx.lineWidth = size * 0.20;
+      ctx.strokeStyle = "rgba(4,6,9,0.92)";
+      ctx.strokeText(wText, cx, y);
+      ctx.fillStyle = active ? HILITE : (spoken ? "#FFFFFF" : "rgba(226,232,240,0.82)");
+      ctx.fillText(wText, cx, y);
+      if (active) {
+        ctx.save();
+        ctx.shadowColor = "rgba(255,225,77,0.75)";
+        ctx.shadowBlur = 26;
+        ctx.fillText(wText, cx, y);
+        ctx.restore();
+      }
+      x += wWidth;
+    });
+  });
+  ctx.restore();
+}
+
+/* ══════════════════════ 8 · FRAME LOOP ══════════════════════════════════ */
+
+const ENDCARD_T = 48.15;
+const tmpV = new T.Vector3();
+
+stage.start((t, st) => {
+  const shot = currentShot(t);
+  const p = clamp((t - shot.t0) / (shot.t1 - shot.t0), 0, 1);
+  const RW = Math.round(st.W * RES), RH = Math.round(st.H * RES);
+  if (renderer.domElement.width !== RW || renderer.domElement.height !== RH) {
+    renderer.setSize(RW, RH, false);
+    camera.aspect = RW / RH;
+    camera.updateProjectionMatrix();
+  }
+
+  directShot(shot, t, p, st);
+
+  /* neon + practicals breathe and stutter */
+  const flick = flicker(t, 3.7, 1, 0.9);
+  signLight.intensity = 46 * flick;
+  if (station.userData.pylonLight) station.userData.pylonLight.intensity = 40 * flick;
+  if (signMesh) signMesh.material.color.setScalar(2.1 * (0.3 + flick * 0.8));
+  for (let i = 0; i < lampLights.length; i++) {
+    const f = 0.82 + 0.18 * Math.sin(t * 11 + i * 2.1) + (noise2D(t * 3 + i, i, 19) > 0.62 ? -0.25 : 0);
+    lampLights[i].intensity = 175 * f;
+  }
+  for (const m of mists) {
+    m.position.x = m.userData.baseX + Math.sin(t * m.userData.speed + m.userData.phase) * 2.4;
+    m.material.opacity = m.userData.baseOp * (0.7 + 0.3 * Math.sin(t * 0.5 + m.userData.phase));
+  }
+  // headlights dip slightly as we creep forward
+  for (const hl of headlights) hl.intensity = 420 * (0.92 + 0.08 * Math.sin(t * 2.3));
+
+  /* the rear-view mirror is a real reflection: second camera → target → flipped UVs */
+  if (shot.id === "mirror" || shot.id === "hand") {
+    mirrorGroup.getWorldPosition(tmpV);
+    mirrorCam.position.copy(tmpV);
+    mirrorCam.rotation.set(0, PI, 0);
+    mirrorPlane.visible = false;
+    renderer.setRenderTarget(mirrorRT);
+    renderer.render(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    mirrorPlane.visible = true;
+  }
+
+  renderer.render(scene, camera);
+  st.ctx.filter = "contrast(1.14) saturate(1.05) brightness(0.95)";
+  st.ctx.drawImage(renderer.domElement, 0, 0, st.W, st.H);
+  st.ctx.filter = "none";
+
+  /* tape static at the very end, then hard black + end card */
+  const staticAmt = t < ENDCARD_T ? 0 : clamp((t - ENDCARD_T) / 0.12, 0, 1) * (1 - clamp((t - (ENDCARD_T + 0.5)) / 0.45, 0, 1));
+  drawPost(st.ctx, t, st, staticAmt);
+
+  if (t >= ENDCARD_T + 0.35) {
+    const fade = clamp((t - (ENDCARD_T + 0.35)) / 0.5, 0, 1);
+    st.ctx.save();
+    st.ctx.fillStyle = `rgba(0,0,0,${Math.min(1, fade * 1.6)})`;
+    st.ctx.fillRect(0, 0, st.W, st.H);
+    st.ctx.restore();
+  }
+
+  if (t < ENDCARD_T) drawCaptions(st.ctx, t, st);
+
+  if (t >= ENDCARD_T + 0.7) {
+    const a = clamp((t - (ENDCARD_T + 0.7)) / 0.5, 0, 1);
+    st.ctx.save();
+    st.ctx.globalAlpha = a;
+    st.ctx.textAlign = "center";
+    st.ctx.textBaseline = "middle";
+    st.ctx.fillStyle = "#E8EFF6";
+    st.ctx.font = `900 62px ${FONT}`;
+    st.ctx.fillText("ПРАВИЛА НЕ СПАСЛИ.", st.W / 2, st.H * 0.44);
+    st.ctx.fillStyle = "#FFE14D";
+    st.ctx.font = `900 74px ${FONT}`;
+    st.ctx.fillText("ПРОДОЛЖЕНИЕ", st.W / 2, st.H * 0.52);
+    st.ctx.fillText("ВО ВТОРОЙ ЧАСТИ", st.W / 2, st.H * 0.52 + 92);
+    st.ctx.restore();
+  }
+
+  /* progress hairline, TikTok-safe */
+  st.ctx.save();
+  st.ctx.fillStyle = "rgba(255,255,255,0.12)";
+  st.ctx.fillRect(st.safe.left, st.H - 150, st.safe.w, 3);
+  st.ctx.fillStyle = "#FF3B3B";
+  st.ctx.fillRect(st.safe.left, st.H - 150, st.safe.w * clamp(t / DURATION, 0, 1), 3);
+  st.ctx.restore();
+});
+</script>
+</body>
+</html>
