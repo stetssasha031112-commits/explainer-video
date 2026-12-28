@@ -19,6 +19,7 @@
 <body>
 <script type="module">
 import * as T from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { ExplainerStage } from "/core/runtime/stage.js";
 import { clamp, lerp, smoothstep, noise2D, createRng, Easing, withAlpha } from "/core/runtime/motion.js";
 
@@ -333,9 +334,7 @@ function contactShadow(parent, r = 0.6) {
   return m;
 }
 
-/* ══════════════════════ 3 · 2D CARTOON CUT-OUT ACTORS ═══════════════════ */
-
-const CW = 512, CH = 1024, FOOT_Y = 962;
+/* ══════════════════════ 3 · 3D FIGURES (PIXAR-TOY BUILD) ════════════════ */
 
 const BASE_POSE = {
   breathe: 0, lean: 0, headX: 0, headY: 0, headTilt: 0,
@@ -345,355 +344,565 @@ const BASE_POSE = {
 };
 const pose = (p = {}) => ({ ...BASE_POSE, ...p });
 
-function makeActor(cfg = {}) {
+/* Canonical figure: feet on y = 0, crown at y = 2.08 (figures are scaled by
+   height / 2.08). Proportions follow the old cut-out silhouettes so the
+   framing of every shot is unchanged — big head, chunky torso, short legs. */
+const FIG = {
+  H: 2.08,
+  hipY: 0.635, kneeY: 0.305, ankY: 0.075,
+  shY: 1.335, shX: 0.205,
+  headY: 1.783,
+  torsoH: 0.75,
+  armUp: 0.30, armLo: 0.265,
+};
+
+function rbox(w, h, d, r = 0.03, seg = 2) {
+  return new RoundedBoxGeometry(w, h, d, seg, Math.max(0.004, Math.min(r, Math.min(w, h, d) * 0.48)));
+}
+function capsule(r, len) {
+  return new T.CapsuleGeometry(r, Math.max(0.012, len - r * 2), 4, 12);
+}
+
+/* ── baked cartoon shading ─────────────────────────────────────────────────
+   The figures are lit "by hand": a soft key from the upper left plus ambient
+   is baked into vertex colours, so the toy reads the same in the dark bedroom,
+   the neon pizzeria and the rainy street. Per-shot grading happens in setTint. */
+const SHADE_DIR = new T.Vector3(-0.28, 0.42, 0.86).normalize();
+function shadeGeo(geo, amb = 0.62, diff = 0.38, up = 0.10) {
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const arr = new Float32Array(pos.count * 3);
+  let yMin = Infinity, yMax = -Infinity;
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); if (y < yMin) yMin = y; if (y > yMax) yMax = y; }
+  const span = Math.max(0.0001, yMax - yMin);
+  for (let i = 0; i < pos.count; i++) {
+    const d = nor.getX(i) * SHADE_DIR.x + nor.getY(i) * SHADE_DIR.y + nor.getZ(i) * SHADE_DIR.z;
+    const h = (pos.getY(i) - yMin) / span;
+    let k = amb + diff * Math.max(0, d) + up * (h - 0.5);
+    k = Math.max(0.42, Math.min(1.08, k));
+    arr[i * 3] = k; arr[i * 3 + 1] = k; arr[i * 3 + 2] = k;
+  }
+  geo.setAttribute("color", new T.BufferAttribute(arr, 3));
+  return geo;
+}
+function flatGeo(geo, k = 1) {
+  const n = geo.attributes.position.count;
+  const arr = new Float32Array(n * 3).fill(k);
+  geo.setAttribute("color", new T.BufferAttribute(arr, 3));
+  return geo;
+}
+
+/* ── shared prop geometry (built once, reused by every figure) ─────────── */
+const PROP = (() => {
+  const uniq = (list) => list;
+
+  const phoneBody = shadeGeo(rbox(0.094, 0.186, 0.015, 0.012, 2), 0.7, 0.3);
+  const phoneMat = new T.MeshBasicMaterial({ color: 0x2C3A4E, vertexColors: true, toneMapped: false });
+  const phoneScr = new T.Mesh(
+    flatGeo(new T.PlaneGeometry(0.068, 0.144)),
+    new T.MeshBasicMaterial({ color: 0xE4F4FF, vertexColors: true, toneMapped: false })
+  );
+  phoneScr.position.z = 0.010;
+
+  const boxMat = new T.MeshBasicMaterial({ color: 0xC8452F, vertexColors: true, toneMapped: false });
+  const boxInk = new T.MeshBasicMaterial({ color: 0xF6E7C1, vertexColors: true, toneMapped: false });
+  const pizzaTop = (() => {
+    const c = document.createElement("canvas"); c.width = 512; c.height = 512;
+    const g = c.getContext("2d");
+    g.fillStyle = "#C8452F"; g.fillRect(0, 0, 512, 512);
+    g.fillStyle = "#F6E7C1"; g.fillRect(0, 40, 512, 84);
+    g.fillStyle = "#8E2F20"; g.font = `900 66px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText("PIZZA · 24", 256, 84);
+    g.strokeStyle = "rgba(255,235,200,0.5)"; g.lineWidth = 6;
+    g.beginPath(); g.moveTo(28, 470); g.lineTo(484, 470); g.stroke();
+    g.fillStyle = "rgba(255,235,200,0.85)"; g.font = `700 40px ${FONT}`;
+    g.fillText("HOT · 19:42", 256, 400);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
+  })();
+  const pizzaTopMat = new T.MeshBasicMaterial({ map: pizzaTop, toneMapped: false });
+
+  const knifeHandle = shadeGeo(rbox(0.05, 0.14, 0.038, 0.016, 2), 0.7, 0.3);
+  const knifeHandleMat = new T.MeshBasicMaterial({ color: 0x2A2F3A, vertexColors: true, toneMapped: false });
+  const bladeShape = new T.Shape();
+  bladeShape.moveTo(-0.021, 0);
+  bladeShape.lineTo(0.021, 0);
+  bladeShape.lineTo(0.012, 0.40);
+  bladeShape.lineTo(-0.006, 0.42);
+  bladeShape.closePath();
+  const bladeGeo = shadeGeo(new T.ExtrudeGeometry(bladeShape, { depth: 0.007, bevelEnabled: false }), 0.5, 0.55, 0.15);
+  const bladeMat = new T.MeshBasicMaterial({ color: 0xC9D6E2, vertexColors: true, toneMapped: false });
+
+  const slipCv = document.createElement("canvas"); slipCv.width = 320; slipCv.height = 520;
+  {
+    const g = slipCv.getContext("2d");
+    g.fillStyle = "#FBFAF6"; g.fillRect(0, 0, 320, 520);
+    g.textAlign = "center";
+    g.fillStyle = "#2A2C33"; g.font = `700 20px ${FONT}`; g.fillText("PIZZA · 24", 160, 46);
+    g.fillStyle = "#8B8F99"; g.font = `500 15px ${FONT}`; g.fillText("ЧЕК №184 · 19:42", 160, 74);
+    g.fillStyle = "#A3202E"; g.font = `900 46px ${FONT}`;
+    g.fillText("911", 160, 178); g.fillText("HOSTAGE", 160, 230); g.fillText("HELP!", 160, 282);
+    g.fillStyle = "#2A2C33"; g.font = `700 15px ${FONT}`; g.fillText("КОММЕНТАРИЙ КЛИЕНТА", 160, 360);
+    g.fillStyle = "#5A5F6B"; g.font = `500 14px ${FONT}`;
+    g.fillText("«Пожалуйста, помогите.", 160, 404); g.fillText("Пришлите 911 ко мне.»", 160, 428);
+    for (let i = 0; i < 3; i++) { g.fillStyle = "#C9CCD4"; g.fillRect(60, 460 + i * 14, 200 - i * 46, 5); }
+  }
+  const slipTex = new T.CanvasTexture(slipCv); slipTex.colorSpace = T.SRGBColorSpace;
+  const slipGeo = flatGeo(new T.PlaneGeometry(0.185, 0.30));
+  const slipMat = new T.MeshBasicMaterial({ map: slipTex, side: T.DoubleSide, toneMapped: false });
+
+  const torchBody = shadeGeo(new T.CylinderGeometry(0.036, 0.042, 0.19, 16), 0.62, 0.38);
+  const torchMat = new T.MeshBasicMaterial({ color: 0x333944, vertexColors: true, toneMapped: false });
+  const torchLens = new T.Mesh(
+    flatGeo(new T.CylinderGeometry(0.044, 0.038, 0.02, 16)),
+    new T.MeshBasicMaterial({ color: 0xFFF6CD, vertexColors: true, toneMapped: false })
+  );
+  const beamMat = new T.MeshBasicMaterial({
+    color: 0xFFF2C0, transparent: true, opacity: 0.13, depthWrite: false,
+    blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false,
+  });
+  const beamGeo = new T.ConeGeometry(0.26, 1.5, 18, 1, true);
+
+  return { uniq, phoneBody, phoneMat, phoneScr, boxMat, boxInk, pizzaTopMat, knifeHandle, knifeHandleMat, bladeGeo, bladeMat, slipGeo, slipMat, torchBody, torchMat, torchLens, beamMat, beamGeo };
+})();
+
+/* ── face decal: draw the cartoon features on a canvas, wrap it on the skull ── */
+function faceSheet() {
   const cv = document.createElement("canvas");
-  cv.width = CW; cv.height = CH;
+  cv.width = 512; cv.height = 512;
   const g = cv.getContext("2d");
   const tex = new T.CanvasTexture(cv);
   tex.colorSpace = T.SRGBColorSpace;
   tex.minFilter = T.LinearFilter;
   tex.magFilter = T.LinearFilter;
   tex.generateMipmaps = false;
-  const mat = new T.SpriteMaterial({
-    map: tex, transparent: true, depthWrite: false, depthTest: true,
-    toneMapped: false, color: new T.Color(0xffffff),
-  });
-  const sprite = new T.Sprite(mat);
-  const height = cfg.height || 2.05;
-  sprite.scale.set(height * 0.5, height, 1);
-  sprite.center.set(0.5, (CH - FOOT_Y) / CH);
-  sprite.renderOrder = 6;
-  const actor = {
-    id: cfg.id, sprite, tex, mat, cfg, height,
-    setPose(p) { drawActor(g, cfg, p); tex.needsUpdate = true; },
-    setVisible(v) { sprite.visible = v; },
-  };
-  drawActor(g, cfg, pose());
-  return actor;
+  return { cv, g, tex };
 }
 
-function drawActor(g, cfg, p) {
+function facePatchMesh(radius, side, tex) {
+  const geo = new T.PlaneGeometry(side, side, 12, 12);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i);
+    const r2 = radius * radius - x * x - y * y;
+    pos.setZ(i, r2 > 0.0004 ? Math.sqrt(r2) + 0.0035 : 0.0035);
+  }
+  geo.computeVertexNormals();
+  const mat = new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+  const m = new T.Mesh(geo, mat);
+  m.renderOrder = 7;
+  return m;
+}
+
+/* face-space: 1 unit = one head radius, origin at the centre of the skull */
+const FACE_PX = 256 / 0.78; // canvas px per head radius
+const fx = (u) => 256 + u * FACE_PX;
+const fy = (v) => 256 + v * FACE_PX;
+
+function drawFace(g, p) {
   g.setTransform(1, 0, 0, 1, 0, 0);
-  g.clearRect(0, 0, CW, CH);
-  g.lineCap = "round";
-  g.lineJoin = "round";
-  const inkW = 16;
-  const skin = cfg.skin || "#FFFFFF";
-  const cloth = cfg.color || "#F2F1EA";
-  const cloth2 = cfg.color2 || "#DDDBD3";
+  g.clearRect(0, 0, 512, 512);
+  g.lineCap = "round"; g.lineJoin = "round";
+  const ink = INK;
+  const look = p.look || 0;
+  const eyeY = fy(0.08 + look * 0.035);
+  const eyeX = 0.393;
+  const pupil = p.pupil || 0;
 
-  const breathe = p.breathe;
-  const headCX = 256 + p.headX;
-  const headCY = 288 + breathe * 3 + p.headY;
-  const shoulderY = 446;
-  const hipY = 724;
-
-  const stroke = (pathFn, w, color) => {
-    g.strokeStyle = INK; g.lineWidth = w + inkW; pathFn(); g.stroke();
-    g.strokeStyle = color; g.lineWidth = w; pathFn(); g.stroke();
-  };
-
-  /* legs */
-  const legDraw = (side, swing) => {
-    const hx = 256 + side * 32, hy = hipY - 4;
-    const a1 = side * 0.05 + swing;
-    const kx = hx + Math.sin(a1) * 126 * side;
-    const ky = hy + Math.cos(a1) * 126;
-    const a2 = a1 - swing * 0.5;
-    const fx = kx + Math.sin(a2) * 120 * side;
-    const fy = Math.min(FOOT_Y, ky + Math.cos(a2) * 120);
-    stroke(() => { g.beginPath(); g.moveTo(hx, hy); g.lineTo(kx, ky); g.lineTo(fx, fy); }, 42, cfg.pants || cloth2);
-    g.strokeStyle = INK; g.lineWidth = 30;
-    g.beginPath(); g.moveTo(fx - 22 * side, fy + 4); g.lineTo(fx + 24 * side, fy + 4); g.stroke();
-    g.strokeStyle = "#20222A"; g.lineWidth = 15;
-    g.beginPath(); g.moveTo(fx - 22 * side, fy + 4); g.lineTo(fx + 24 * side, fy + 4); g.stroke();
-  };
-  legDraw(-1, -p.walk * 0.9 - p.legSwing);
-  legDraw(1, p.walk * 0.9 + p.legSwing);
-
-  /* torso */
-  const torso = () => {
-    const l = 184, r = 328, top = shoulderY - 30, bot = hipY + 4, rad = 46;
-    g.beginPath();
-    g.moveTo(l + rad, top);
-    g.lineTo(r - rad, top);
-    g.quadraticCurveTo(r, top, r, top + rad);
-    g.lineTo(r, bot - rad);
-    g.quadraticCurveTo(r, bot, r - rad, bot);
-    g.lineTo(l + rad, bot);
-    g.quadraticCurveTo(l, bot, l, bot - rad);
-    g.lineTo(l, top + rad);
-    g.quadraticCurveTo(l, top, l + rad, top);
-  };
-  g.save();
-  torso();
-  g.fillStyle = cloth; g.fill();
-  g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  if (cfg.outfit === "hoodie") {
-    g.fillStyle = "rgba(0,0,0,0.10)";
-    g.beginPath(); g.ellipse(256, shoulderY + 16, 58, 24, 0, 0, TAU); g.fill();
-    g.strokeStyle = cfg.accent || "#2B6CFF"; g.lineWidth = 7;
-    g.beginPath(); g.moveTo(234, shoulderY + 30); g.lineTo(234, shoulderY + 92); g.stroke();
-    g.beginPath(); g.moveTo(278, shoulderY + 30); g.lineTo(278, shoulderY + 92); g.stroke();
-  }
-  if (cfg.outfit === "apron") {
-    g.beginPath();
-    g.moveTo(216, shoulderY + 2); g.lineTo(296, shoulderY + 2);
-    g.lineTo(310, hipY - 18); g.quadraticCurveTo(256, hipY + 24, 202, hipY - 18);
-    g.closePath();
-    g.fillStyle = cfg.apron || "#C8452F"; g.fill();
-    g.strokeStyle = INK; g.lineWidth = 9; g.stroke();
-    g.strokeStyle = INK; g.lineWidth = 7;
-    g.beginPath(); g.moveTo(228, shoulderY + 4); g.lineTo(214, shoulderY - 24); g.stroke();
-    g.beginPath(); g.moveTo(284, shoulderY + 4); g.lineTo(298, shoulderY - 24); g.stroke();
-    g.fillStyle = "#FFE9C9"; g.font = `900 30px ${FONT}`; g.textAlign = "center";
-    g.fillText("PIZZA", 256, hipY - 60);
-  }
-  if (cfg.outfit === "uniform") {
-    g.fillStyle = "#16203A";
-    g.beginPath(); g.roundRect(206, shoulderY + 4, 100, 200, 14); g.fill();
-    g.strokeStyle = "#E7C86A"; g.lineWidth = 5;
-    g.beginPath(); g.moveTo(256, shoulderY + 10); g.lineTo(256, shoulderY + 152); g.stroke();
-    g.fillStyle = "#E7C86A";
-    g.beginPath();
-    for (let i = 0; i < 5; i++) {
-      const a = -PI / 2 + i * TAU / 5;
-      g.lineTo(232 + Math.cos(a) * 12, shoulderY + 92 + Math.sin(a) * 12);
-    }
-    g.closePath(); g.fill();
-  }
-  g.restore();
-
-  /* arms */
-  const arm = (sx, sy, angles, side) => {
-    const L1 = 114, L2 = 110;
-    const path = () => {
-      const ex = sx + Math.sin(angles[0]) * L1 * side;
-      const ey = sy + Math.cos(angles[0]) * L1;
-      const b = angles[0] + angles[1];
-      const hx = ex + Math.sin(b) * L2 * side;
-      const hy = ey + Math.cos(b) * L2;
-      g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.lineTo(hx, hy);
-      return { x: hx, y: hy, angle: b };
-    };
-    g.strokeStyle = INK; g.lineWidth = 44 + inkW;
-    path(); g.stroke();
-    g.strokeStyle = cloth; g.lineWidth = 44;
-    const hand = path(); g.stroke();
-    g.beginPath(); g.arc(hand.x, hand.y, 22, 0, TAU);
-    g.fillStyle = skin; g.fill();
-    g.lineWidth = inkW * 0.9; g.strokeStyle = INK; g.stroke();
-    return hand;
-  };
-  const leftHand = arm(198, shoulderY, p.armL, -1);
-  const rightHand = arm(314, shoulderY, p.armR, 1);
-
-  /* head */
-  const headR = cfg.headR || 112;
-  g.strokeStyle = INK; g.lineWidth = 54;
-  g.beginPath(); g.moveTo(headCX + p.headTilt * 24, headCY + 70); g.lineTo(256, shoulderY - 14); g.stroke();
-  g.strokeStyle = skin; g.lineWidth = 38;
-  g.beginPath(); g.moveTo(headCX + p.headTilt * 24, headCY + 70); g.lineTo(256, shoulderY - 14); g.stroke();
-
-  if (cfg.hair === "ponytail") {
-    g.beginPath();
-    g.ellipse(headCX + 106, headCY + 34, 42, 82, -0.32, 0, TAU);
-    g.fillStyle = cfg.hairColor || "#3B2418"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  }
-  g.beginPath(); g.arc(headCX, headCY, headR, 0, TAU);
-  g.fillStyle = skin; g.fill();
-  g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-
-  if (cfg.hair === "ponytail") {
-    g.beginPath();
-    g.moveTo(headCX - headR + 8, headCY - 18);
-    g.quadraticCurveTo(headCX - 70, headCY - headR - 30, headCX + 24, headCY - headR + 6);
-    g.quadraticCurveTo(headCX + headR - 2, headCY - headR + 40, headCX + headR - 10, headCY - 4);
-    g.quadraticCurveTo(headCX + 56, headCY - 66, headCX - 24, headCY - 58);
-    g.quadraticCurveTo(headCX - 86, headCY - 50, headCX - headR + 8, headCY - 18);
-    g.fillStyle = cfg.hairColor || "#3B2418"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  } else if (cfg.hair === "cap") {
-    g.beginPath(); g.arc(headCX, headCY - 26, headR - 1, PI * 0.98, PI * 2.02);
-    g.fillStyle = cfg.accent || "#C8452F"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-    g.beginPath(); g.roundRect(headCX - headR - 2, headCY - 46, headR * 2 + 4, 34, 16);
-    g.fillStyle = cfg.accent || "#C8452F"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-    g.beginPath(); g.ellipse(headCX + 104, headCY - 64, 48, 15, 0.16, 0, TAU);
-    g.fillStyle = (cfg.accent || "#C8452F"); g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  } else if (cfg.hair === "beanie") {
-    g.beginPath(); g.arc(headCX, headCY - 14, headR + 2, PI * 1.02, PI * 1.98);
-    g.fillStyle = cfg.hairColor || "#1A1D26"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-    g.beginPath(); g.roundRect(headCX - headR, headCY - 94, headR * 2, 28, 12);
-    g.fillStyle = cfg.hairColor || "#1A1D26"; g.fill(); g.stroke();
-  } else if (cfg.hair === "hood") {
-    g.beginPath(); g.arc(headCX, headCY + 6, headR + 12, PI * 0.96, PI * 2.04);
-    g.fillStyle = cfg.hairColor || "#171A22"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  } else if (cfg.hair === "short") {
-    g.beginPath(); g.arc(headCX, headCY - 14, headR, PI * 1.08, PI * 1.92);
-    g.fillStyle = cfg.hairColor || "#241A14"; g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-  }
-
-  /* face */
-  const eyeY = headCY + 2 + p.look * 6;
-  const ex0 = 44;
+  /* eyes */
   if (p.eyes === "wide") {
     for (const s of [-1, 1]) {
-      const ex = headCX + s * ex0;
-      g.beginPath(); g.arc(ex, eyeY, 28, 0, TAU);
-      g.fillStyle = "#FFFFFF"; g.fill();
-      g.lineWidth = 9; g.strokeStyle = INK; g.stroke();
-      g.beginPath(); g.arc(ex + p.pupil * 7, eyeY, 12, 0, TAU);
-      g.fillStyle = INK; g.fill();
-      g.beginPath(); g.arc(ex + p.pupil * 7 - 4, eyeY - 4, 3.6, 0, TAU);
+      const ex = fx(s * eyeX);
+      g.beginPath(); g.arc(ex, eyeY, 0.235 * FACE_PX, 0, TAU); g.fillStyle = "#FFFFFF"; g.fill();
+      g.lineWidth = 0.075 * FACE_PX; g.strokeStyle = ink; g.stroke();
+      g.beginPath(); g.arc(ex + pupil * 0.075 * FACE_PX, eyeY, 0.105 * FACE_PX, 0, TAU);
+      g.fillStyle = ink; g.fill();
+      g.beginPath(); g.arc(ex + pupil * 0.075 * FACE_PX - 0.030 * FACE_PX, eyeY - 0.036 * FACE_PX, 0.034 * FACE_PX, 0, TAU);
       g.fillStyle = "#FFFFFF"; g.fill();
     }
   } else if (p.eyes === "shut") {
-    g.strokeStyle = INK; g.lineWidth = 11;
+    g.strokeStyle = ink; g.lineWidth = 0.095 * FACE_PX;
     for (const s of [-1, 1]) {
-      const ex = headCX + s * ex0;
-      g.beginPath(); g.arc(ex, eyeY - 4, 19, PI * 0.12, PI * 0.88); g.stroke();
+      const ex = fx(s * eyeX);
+      g.beginPath(); g.arc(ex, eyeY - 0.03 * FACE_PX, 0.17 * FACE_PX, PI * 0.14, PI * 0.86); g.stroke();
     }
   } else {
     for (const s of [-1, 1]) {
-      const ex = headCX + s * ex0;
-      g.beginPath(); g.ellipse(ex + p.pupil * 7, eyeY, 15, 19, 0, 0, TAU);
-      g.fillStyle = INK; g.fill();
-      g.beginPath(); g.arc(ex + p.pupil * 7 - 5, eyeY - 6, 4.6, 0, TAU);
+      const ex = fx(s * eyeX);
+      g.beginPath(); g.ellipse(ex + pupil * 0.062 * FACE_PX, eyeY, 0.133 * FACE_PX, 0.168 * FACE_PX, 0, 0, TAU);
+      g.fillStyle = ink; g.fill();
+      g.beginPath(); g.arc(ex + pupil * 0.062 * FACE_PX - 0.042 * FACE_PX, eyeY - 0.055 * FACE_PX, 0.040 * FACE_PX, 0, TAU);
       g.fillStyle = "#FFFFFF"; g.fill();
     }
   }
+
+  /* brows */
+  const brow = p.brow || 0;
+  g.strokeStyle = ink; g.lineWidth = 0.100 * FACE_PX;
   for (const s of [-1, 1]) {
-    const ex = headCX + s * ex0;
-    g.strokeStyle = INK; g.lineWidth = 12; g.lineCap = "round";
+    const ex = fx(s * eyeX);
+    const yb = eyeY - (0.44 + brow * 0.10) * FACE_PX + s * brow * 0.05 * FACE_PX;
     g.beginPath();
-    g.moveTo(ex - 25, eyeY - 54 - p.brow * 8 + s * p.brow * 6);
-    g.quadraticCurveTo(ex, eyeY - 66 - p.brow * 16, ex + 25, eyeY - 56 - p.brow * 10);
+    g.moveTo(ex - 0.22 * FACE_PX, yb + 0.02 * FACE_PX);
+    g.quadraticCurveTo(ex, yb - (0.10 + brow * 0.10) * FACE_PX, ex + 0.22 * FACE_PX, yb - 0.01 * FACE_PX);
     g.stroke();
   }
-  const my = headCY + 66;
+
+  /* mouth */
+  const my = fy(0.56);
   if (p.mouth === "o") {
-    g.beginPath(); g.ellipse(headCX, my + 2, 19, 25, 0, 0, TAU);
-    g.fillStyle = INK; g.fill();
+    g.beginPath(); g.ellipse(fx(0), my + 0.02 * FACE_PX, 0.17 * FACE_PX, 0.22 * FACE_PX, 0, 0, TAU);
+    g.fillStyle = ink; g.fill();
   } else if (p.mouth === "open") {
-    g.beginPath(); g.ellipse(headCX, my + 4, 32, 20 * (0.6 + p.mouthOpen), 0, 0, TAU);
-    g.fillStyle = INK; g.fill();
+    const open = 0.6 + (p.mouthOpen || 0);
+    g.beginPath(); g.ellipse(fx(0), my + 0.03 * FACE_PX, 0.28 * FACE_PX, 0.18 * FACE_PX * open, 0, 0, TAU);
+    g.fillStyle = ink; g.fill();
   } else if (p.mouth === "smile") {
-    g.strokeStyle = INK; g.lineWidth = 10;
-    g.beginPath(); g.arc(headCX, my - 14, 32, PI * 0.16, PI * 0.84); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 0.09 * FACE_PX;
+    g.beginPath(); g.arc(fx(0), my - 0.12 * FACE_PX, 0.28 * FACE_PX, PI * 0.18, PI * 0.82); g.stroke();
   } else if (p.mouth === "sad") {
-    g.strokeStyle = INK; g.lineWidth = 10;
-    g.beginPath(); g.arc(headCX, my + 24, 28, PI * 1.2, PI * 1.8); g.stroke();
+    g.strokeStyle = ink; g.lineWidth = 0.09 * FACE_PX;
+    g.beginPath(); g.arc(fx(0), my + 0.20 * FACE_PX, 0.24 * FACE_PX, PI * 1.2, PI * 1.8); g.stroke();
   } else {
-    g.strokeStyle = INK; g.lineWidth = 11;
-    g.beginPath(); g.moveTo(headCX - 21, my); g.lineTo(headCX + 21, my); g.stroke();
-  }
-  if (p.sweat > 0.05) {
-    g.fillStyle = `rgba(160,220,255,${0.95 * p.sweat})`;
-    g.beginPath();
-    const sx = headCX + headR - 24, sy = headCY - 56;
-    g.moveTo(sx, sy);
-    g.quadraticCurveTo(sx + 26, sy + 36, sx, sy + 50);
-    g.quadraticCurveTo(sx - 26, sy + 36, sx, sy);
-    g.fill();
-    g.lineWidth = 6; g.strokeStyle = INK; g.stroke();
-  }
-  if (p.blush > 0.05) {
-    g.fillStyle = `rgba(255,120,130,${0.35 * p.blush})`;
-    for (const s of [-1, 1]) {
-      g.beginPath(); g.ellipse(headCX + s * 66, my - 16, 21, 13, 0, 0, TAU); g.fill();
-    }
+    g.strokeStyle = ink; g.lineWidth = 0.095 * FACE_PX;
+    g.beginPath(); g.moveTo(fx(-0.19), my); g.lineTo(fx(0.19), my); g.stroke();
   }
 
-  /* props */
-  const hand = p.propArm === "L" ? leftHand : rightHand;
-  const ang = hand.angle;
-  const glow = (x, y, r, col) => {
-    const rad = g.createRadialGradient(x, y, 0, x, y, r);
-    rad.addColorStop(0, col);
-    rad.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = rad; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  /* blush */
+  if ((p.blush || 0) > 0.05) {
+    g.fillStyle = `rgba(255,120,130,${0.32 * p.blush})`;
+    for (const s of [-1, 1]) {
+      g.beginPath(); g.ellipse(fx(s * 0.60), my - 0.16 * FACE_PX, 0.19 * FACE_PX, 0.12 * FACE_PX, 0, 0, TAU); g.fill();
+    }
+  }
+  /* sweat drop */
+  if ((p.sweat || 0) > 0.05) {
+    const sx = fx(0.56), sy = fy(-0.46);
+    g.fillStyle = `rgba(160,220,255,${0.95 * p.sweat})`;
+    g.beginPath(); g.moveTo(sx, sy);
+    g.quadraticCurveTo(sx + 0.20 * FACE_PX, sy + 0.28 * FACE_PX, sx, sy + 0.39 * FACE_PX);
+    g.quadraticCurveTo(sx - 0.20 * FACE_PX, sy + 0.28 * FACE_PX, sx, sy);
+    g.fill();
+    g.lineWidth = 0.05 * FACE_PX; g.strokeStyle = ink; g.stroke();
+  }
+}
+
+/* ── the figure itself ────────────────────────────────────────────────── */
+function buildFigure(cfg) {
+  const root = new T.Group();
+  const reg = [];   // material registry for per-shot colour grading
+  const mat = (color, o = {}) => {
+    const m = new T.MeshBasicMaterial({
+      color: new T.Color(color),
+      vertexColors: true,
+      toneMapped: false,
+      side: o.side ?? T.FrontSide,
+      map: o.map ?? null,
+      transparent: !!o.transparent,
+      opacity: o.opacity ?? 1,
+    });
+    reg.push({ m, base: new T.Color(color) });
+    return m;
   };
-  if (p.prop === "phone") {
-    g.save();
-    g.translate(hand.x, hand.y);
-    g.rotate(-ang * 0.8);
-    glow(0, 0, 120, "rgba(150,205,255,0.5)");
-    g.fillStyle = INK;
-    g.beginPath(); g.roundRect(-25, -46, 50, 92, 11); g.fill();
-    const sg = g.createLinearGradient(0, -38, 0, 38);
-    sg.addColorStop(0, "#F2FAFF"); sg.addColorStop(1, "#9CC8F5");
-    g.fillStyle = sg;
-    g.beginPath(); g.roundRect(-19, -39, 38, 78, 7); g.fill();
-    g.restore();
+  const mesh = (geo, material, parent, x = 0, y = 0, z = 0, o = {}) => {
+    if (!geo.attributes.color) shadeGeo(geo, o.amb ?? 0.62, o.diff ?? 0.38, o.up ?? 0.10);
+    const m = new T.Mesh(geo, material);
+    m.position.set(x, y, z);
+    if (o.rx) m.rotation.x = o.rx;
+    if (o.ry) m.rotation.y = o.ry;
+    if (o.rz) m.rotation.z = o.rz;
+    if (o.s) m.scale.set(o.s[0], o.s[1], o.s[2]);
+    m.castShadow = o.cast !== false;
+    m.receiveShadow = !!o.receive;
+    parent.add(m);
+    return m;
+  };
+
+  const skin = mat(cfg.skin || "#F2CBAA");
+  const cloth = mat(cfg.color || "#F2F1EA");
+  const cloth2 = mat(cfg.color2 || "#DDDBD3");
+  const pants = mat(cfg.pants || "#495A72");
+  const shoes = mat("#262A33");
+  const hairMat = mat(cfg.hairColor || "#3A2517");
+  const accent = mat(cfg.accent || "#C8452F");
+  const ink = mat("#15171E");
+
+  /* —— legs —— */
+  const hips = new T.Group();
+  hips.position.y = FIG.hipY;
+  root.add(hips);
+  const legs = {};
+  for (const [key, s] of [["L", 1], ["R", -1]]) {
+    const hip = new T.Group();
+    hip.position.set(s * 0.105, 0, 0);
+    root.add(hip);
+    const thighLen = FIG.hipY - FIG.kneeY;
+    mesh(capsule(0.060, thighLen), pants, hip, 0, -thighLen / 2, 0);
+    const knee = new T.Group();
+    knee.position.y = -thighLen;
+    hip.add(knee);
+    const shinLen = FIG.kneeY - FIG.ankY;
+    mesh(capsule(0.050, shinLen), pants, knee, 0, -shinLen / 2, 0);
+    const ankle = new T.Group();
+    ankle.position.y = -shinLen;
+    knee.add(ankle);
+    const shoe = mesh(rbox(0.115, 0.078, 0.245, 0.035), shoes, ankle, 0, -0.036, 0.045);
+    shoe.scale.set(1, 1, 1);
+    mesh(rbox(0.111, 0.028, 0.085, 0.013), ink, ankle, 0, -0.068, -0.048);
+    legs[key] = { hip, knee, ankle };
   }
-  if (p.prop === "pizza") {
-    g.save();
-    g.translate(hand.x + 4, hand.y + 8);
-    g.rotate(-ang * 0.4 - 0.04);
-    g.fillStyle = "#C8452F";
-    g.beginPath(); g.roundRect(-82, -26, 164, 54, 10); g.fill();
-    g.lineWidth = inkW; g.strokeStyle = INK; g.stroke();
-    g.fillStyle = "#F6E7C1";
-    g.beginPath(); g.roundRect(-74, -18, 148, 20, 6); g.fill();
-    g.fillStyle = "#8E2F20";
-    g.font = `900 21px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText("PIZZA", 0, -8);
-    g.restore();
+  mesh(rbox(0.315, 0.21, 0.235, 0.09), pants, hips, 0, 0.015, 0);
+
+  /* —— torso —— */
+  const chest = new T.Group();
+  chest.position.y = FIG.hipY;
+  root.add(chest);
+  const tH = FIG.torsoH;
+  mesh(rbox(0.375, tH, 0.25, 0.105), cloth, chest, 0, tH / 2 + 0.02, 0);
+  mesh(new T.SphereGeometry(0.086, 16, 12), cloth, chest, -0.128, tH - 0.075, 0, { s: [1, 0.92, 0.95] });
+  mesh(new T.SphereGeometry(0.086, 16, 12), cloth, chest, 0.128, tH - 0.075, 0, { s: [1, 0.92, 0.95] });
+
+  if (cfg.outfit === "hoodie") {
+    mesh(rbox(0.28, 0.15, 0.03, 0.03), cloth2, chest, 0, 0.26, 0.125, { cast: false });
+    for (const s of [-1, 1]) {
+      mesh(new T.CylinderGeometry(0.012, 0.012, 0.16, 8), accent, chest, s * 0.055, tH - 0.14, 0.13);
+      mesh(new T.SphereGeometry(0.022, 10, 8), accent, chest, s * 0.055, tH - 0.23, 0.13);
+    }
+    mesh(new T.TorusGeometry(0.108, 0.030, 10, 22), cloth2, chest, 0, tH - 0.015, -0.005, { rx: PI / 2 });
   }
-  if (p.prop === "knife") {
-    g.save();
-    g.translate(hand.x, hand.y);
-    g.rotate(-ang * 0.5 + 0.45);
-    g.fillStyle = "#12141B";
-    g.beginPath(); g.roundRect(-15, -10, 36, 40, 9); g.fill();
-    g.lineWidth = 9; g.strokeStyle = INK; g.stroke();
-    const bl = g.createLinearGradient(0, -30, 0, -240);
-    bl.addColorStop(0, "#F2F7FB"); bl.addColorStop(0.6, "#C6D2DC"); bl.addColorStop(1, "#7E8A96");
-    g.fillStyle = bl;
-    g.beginPath(); g.moveTo(-22, -22); g.lineTo(25, -22); g.lineTo(10, -232); g.lineTo(-8, -238); g.closePath(); g.fill();
-    g.lineWidth = 11; g.strokeStyle = INK; g.stroke();
-    g.strokeStyle = "rgba(255,255,255,0.75)"; g.lineWidth = 5;
-    g.beginPath(); g.moveTo(-10, -40); g.lineTo(-4, -200); g.stroke();
-    g.restore();
+  if (cfg.outfit === "apron") {
+    const apronMat = mat(cfg.apron || "#C8452F");
+    mesh(rbox(0.245, 0.50, 0.024, 0.02), apronMat, chest, 0, 0.245, 0.123, { cast: false });
+    for (const s of [-1, 1]) {
+      mesh(new T.CylinderGeometry(0.010, 0.010, 0.24, 8), apronMat, chest, s * 0.062, tH - 0.10, 0.10, { rz: s * 0.10 });
+    }
+    const tag = labelTexture("PIZZA", { color: "#FFE9C9", size: 120, w: 512, h: 256 });
+    mesh(flatGeo(new T.PlaneGeometry(0.145, 0.072)), new T.MeshBasicMaterial({ map: tag, transparent: true, toneMapped: false }), chest, 0, 0.37, 0.137, { cast: false });
   }
-  if (p.prop === "slip") {
-    g.save();
-    g.translate(hand.x, hand.y - 4);
-    g.rotate(-ang * 0.6 - 0.1);
-    g.fillStyle = "#FFFFFF";
-    g.beginPath(); g.roundRect(-56, -72, 112, 146, 5); g.fill();
-    g.lineWidth = 9; g.strokeStyle = INK; g.stroke();
-    g.fillStyle = "#E31224";
-    g.font = `900 20px ${FONT}`;
-    g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText("911", 0, -42);
-    g.fillText("HOSTAGE", 0, -15);
-    g.fillText("HELP!", 0, 12);
-    g.fillStyle = "#8A8F99";
-    for (let i = 0; i < 3; i++) g.fillRect(-38, 40 + i * 11, 76 - i * 16, 3.6);
-    g.restore();
+  if (cfg.outfit === "uniform") {
+    const vestMat = mat("#232F4C");
+    mesh(rbox(0.215, 0.40, 0.030, 0.02), vestMat, chest, 0, 0.44, 0.120, { cast: false });
+    for (const sx of [-1, 1]) {
+      mesh(rbox(0.055, 0.30, 0.026, 0.012), cloth2, chest, sx * 0.152, 0.47, 0.105, { cast: false });
+      mesh(rbox(0.075, 0.045, 0.03, 0.014), vestMat, chest, sx * 0.152, 0.20, 0.115, { cast: false });
+    }
+    mesh(rbox(0.33, 0.055, 0.045, 0.02), ink, chest, 0, 0.135, 0.09, { cast: false });
+    const gold = mat("#E7C86A");
+    const star = new T.Shape();
+    for (let i = 0; i < 10; i++) {
+      const a = -PI / 2 + i * PI / 5;
+      const r = i % 2 === 0 ? 0.048 : 0.021;
+      if (i === 0) star.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else star.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    star.closePath();
+    mesh(flatGeo(new T.ExtrudeGeometry(star, { depth: 0.010, bevelEnabled: false }), 1.0), gold, chest, -0.062, 0.50, 0.140, { cast: false });
+    mesh(flatGeo(rbox(0.075, 0.026, 0.012, 0.005), 1.0), gold, chest, 0.062, 0.52, 0.140, { cast: false });
   }
-  if (p.prop === "flashlight") {
-    g.save();
-    g.translate(hand.x, hand.y);
-    g.rotate(ang * 0.85);
-    g.fillStyle = "#1B1F27";
-    g.beginPath(); g.roundRect(-15, -10, 30, 54, 8); g.fill();
-    g.lineWidth = 9; g.strokeStyle = INK; g.stroke();
-    const beam = g.createLinearGradient(0, -10, 0, -420);
-    beam.addColorStop(0, "rgba(255,246,205,0.5)");
-    beam.addColorStop(1, "rgba(255,246,205,0)");
-    g.fillStyle = beam;
-    g.beginPath(); g.moveTo(-15, -10); g.lineTo(15, -10); g.lineTo(170, -420); g.lineTo(-170, -420); g.closePath(); g.fill();
-    g.restore();
+
+  /* —— arms —— */
+  const arms = {};
+  for (const [key, s] of [["L", 1], ["R", -1]]) {
+    const sh = new T.Group();
+    sh.position.set(s * FIG.shX, FIG.shY, 0);
+    chest.add(sh);
+    sh.position.y = FIG.shY - FIG.hipY;
+    const upper = mesh(capsule(0.059, FIG.armUp), cloth, sh, 0, -FIG.armUp / 2, 0);
+    const elbow = new T.Group();
+    elbow.position.y = -FIG.armUp;
+    sh.add(elbow);
+    mesh(capsule(0.052, FIG.armLo), cfg.outfit === "uniform" ? cloth : cloth, elbow, 0, -FIG.armLo / 2, 0);
+    const hand = new T.Group();
+    hand.position.y = -FIG.armLo;
+    elbow.add(hand);
+    const palm = mesh(new T.SphereGeometry(0.062, 14, 12), skin, hand, 0, -0.02, 0, { s: [1, 1.08, 0.85] });
+    arms[key] = { sh, elbow, hand, palm, upper };
   }
+
+  /* —— head —— */
+  const neck = new T.Group();
+  neck.position.set(0, FIG.shY - FIG.hipY + 0.03, 0);
+  chest.add(neck);
+  mesh(new T.CylinderGeometry(0.052, 0.064, 0.20, 14), skin, neck, 0, 0.085, 0);
+  const headR = 0.0000026 * 0 + (cfg.headR || 112) * 0.002646; // px silhouette → metres
+  const skull = new T.Group();
+  skull.position.y = FIG.headY - FIG.shY - 0.035;
+  neck.add(skull);
+  mesh(new T.SphereGeometry(headR, 26, 20), skin, skull, 0, 0, 0, { s: [1, 1.02, 0.96] });
+
+  /* hair / headwear — shells sit above the brow line so the face stays open */
+  const capDome = (r, theta, m, yOff = 0.02, zOff = -0.01) =>
+    mesh(new T.SphereGeometry(r, 24, 16, 0, TAU, 0, theta), m, skull, 0, yOff, zOff, { s: [1, 1, 1.02] });
+  const backMass = (r, m, z = -0.11, y = -0.02, sy = 1.05, sz = 0.62) =>
+    mesh(new T.SphereGeometry(r, 20, 14), m, skull, 0, y, z, { s: [1.0, sy, sz] });
+
+  if (cfg.hair === "ponytail") {
+    capDome(headR * 1.045, PI * 0.365, hairMat, 0.008);
+    backMass(headR * 1.02, hairMat, -0.10, -0.01, 1.02, 0.66);
+    mesh(capsule(0.082, 0.38), hairMat, skull, 0.135, -0.17, -0.17, { rz: -0.42, rx: 0.12 });
+    mesh(new T.SphereGeometry(0.072, 12, 10), hairMat, skull, 0.185, -0.35, -0.17);
+    mesh(new T.TorusGeometry(0.058, 0.018, 8, 16), accent, skull, 0.125, 0.045, -0.175, { ry: 1.35, rz: 0.35 });
+  } else if (cfg.hair === "cap") {
+    capDome(headR * 1.04, PI * 0.30, accent, 0.014);
+    mesh(new T.CylinderGeometry(headR * 1.022, headR * 1.022, 0.042, 26), accent, skull, 0, headR * 0.46, 0);
+    mesh(rbox(0.185, 0.020, 0.115, 0.009), accent, skull, 0, headR * 0.43, 0.20, { rx: -0.24 });
+    mesh(new T.SphereGeometry(0.020, 10, 8), accent, skull, 0, headR * 1.03 + 0.015, -0.015, { cast: false });
+  } else if (cfg.hair === "beanie") {
+    capDome(headR * 1.05, PI * 0.40, hairMat, 0.03);
+    mesh(new T.TorusGeometry(headR * 1.03, 0.038, 8, 26), hairMat, skull, 0, 0.06, 0, { rx: PI / 2 });
+  } else if (cfg.hair === "hood") {
+    const hoodMat = mat(cfg.hairColor || "#232938");
+    capDome(headR * 1.18, PI * 0.40, hoodMat, 0.02, -0.03);
+    backMass(headR * 1.12, hoodMat, -0.15, -0.04, 1.06, 0.72);
+    mesh(new T.TorusGeometry(headR * 1.05, headR * 0.19, 10, 26), hoodMat, skull, 0, -0.01, -0.05);
+    mesh(new T.TorusGeometry(0.145, 0.06, 10, 22), hoodMat, chest, 0, tH - 0.03, -0.02, { rx: PI / 2 });
+  } else if (cfg.hair === "short") {
+    capDome(headR * 1.03, PI * 0.36, hairMat, 0.012);
+    backMass(headR * 0.99, hairMat, -0.08, 0.0, 1.0, 0.55);
+  }
+
+  const face = faceSheet();
+  const patch = facePatchMesh(headR * 0.985, headR * 1.44, face.tex);
+  skull.add(patch);
+
+  /* —— props parented to the hands (hidden until a pose asks for them) —— */
+  const makeProps = (hand) => {
+    const g = new T.Group();
+    hand.add(g);
+    const mk = (geo, m, x, y, z, o = {}) => {
+      const m3 = new T.Mesh(geo, m);
+      m3.position.set(x, y, z);
+      if (o.rx) m3.rotation.x = o.rx;
+      if (o.ry) m3.rotation.y = o.ry;
+      if (o.rz) m3.rotation.z = o.rz;
+      m3.castShadow = true;
+      return m3;
+    };
+
+    /* phone — held upright in the palm, screen toward the lens */
+    const phone = new T.Group();
+    phone.add(mk(PROP.phoneBody, PROP.phoneMat, 0, 0.02, 0.048, { rx: -0.28 }));
+    const scr = new T.Mesh(PROP.phoneScr.geometry, PROP.phoneScr.material);
+    scr.position.set(0, 0.022, 0.062);
+    scr.rotation.x = -0.28;
+    phone.add(scr);
+    const glow = new T.PointLight(0x9CD0FF, 0.9, 0.7, 2);
+    glow.position.set(0, 0.05, 0.11);
+    phone.add(glow);
+
+    /* pizza box — flat box whose lid turns to the camera */
+    const pizza = new T.Group();
+    pizza.position.set(0, -0.05, 0.14);
+    pizza.rotation.set(0.16, 0, 0.10);
+    pizza.add(mk(rbox(0.36, 0.36, 0.058, 0.012), PROP.boxMat, 0, 0.02, 0));
+    pizza.add(mk(flatGeo(new T.PlaneGeometry(0.335, 0.335)), PROP.pizzaTopMat, 0, 0.02, 0.031));
+
+    /* knife — handle in the fist, blade pointing up */
+    const knife = new T.Group();
+    knife.add(mk(PROP.knifeHandle, PROP.knifeHandleMat, 0, 0.0, 0.03));
+    knife.add(mk(PROP.bladeGeo, PROP.bladeMat, 0, 0.06, 0.03));
+    knife.add(mk(rbox(0.058, 0.02, 0.046, 0.008), PROP.bladeMat, 0, 0.062, 0.03));
+
+    /* receipt slip */
+    const slip = new T.Group();
+    slip.add(mk(PROP.slipGeo, PROP.slipMat, 0, -0.05, 0.07, { rx: -0.16 }));
+
+    /* torch — pointing forward past the fist, with a soft beam */
+    const torch = new T.Group();
+    torch.add(mk(PROP.torchBody, PROP.torchMat, 0, 0.0, 0.07, { rx: PI / 2 }));
+    const lens = new T.Mesh(PROP.torchLens.geometry, PROP.torchLens.material);
+    lens.position.set(0, 0.0, 0.17);
+    lens.rotation.x = PI / 2;
+    torch.add(lens);
+    const beam = new T.Mesh(PROP.beamGeo, PROP.beamMat);
+    beam.position.set(0, 0.0, 0.94);
+    beam.rotation.x = -PI / 2;
+    torch.add(beam);
+
+    g.add(phone, pizza, knife, slip, torch);
+    return { group: g, phone, pizza, knife, slip, torch };
+  };
+  const propsL = makeProps(arms.L.hand);
+  const propsR = makeProps(arms.R.hand);
+  const allProps = [propsL, propsR];
+
+  const restArm = { L: [-0.02, -0.02], R: [0.02, 0.02] };
+
+  const api = {
+    root, reg, cfg,
+    setPose(p = BASE_POSE) {
+      /* torso */
+      chest.rotation.x = -(p.lean || 0) * 0.30;
+      chest.scale.y = 1 + (p.breathe || 0) * 0.006;
+      /* head */
+      skull.rotation.set(
+        -(p.lean || 0) * 0.25 + (p.headY || 0) * 0.0012,
+        (p.headX || 0) * 0.018,
+        -(p.headTilt || 0) * 1.15
+      );
+      skull.position.y = FIG.headY - FIG.shY - 0.035 + (p.breathe || 0) * 0.004;
+      /* arms — sprite angles are absolute from the shoulder, forearm adds its own */
+      arms.L.sh.rotation.z = (p.armL[0] ?? 0);
+      arms.L.elbow.rotation.z = (p.armL[1] ?? 0);
+      arms.R.sh.rotation.z = -(p.armR[0] ?? 0);
+      arms.R.elbow.rotation.z = -(p.armR[1] ?? 0);
+      arms.L.sh.rotation.x = -0.10;
+      arms.R.sh.rotation.x = -0.10;
+      arms.L.elbow.rotation.x = -0.16;
+      arms.R.elbow.rotation.x = -0.16;
+      /* legs */
+      const swing = p.walk * 0.9 + (p.legSwing || 0);
+      legs.L.hip.rotation.x = -swing * 0.9;
+      legs.R.hip.rotation.x = swing * 0.9;
+      legs.L.knee.rotation.x = Math.max(0, swing) * 1.1;
+      legs.R.knee.rotation.x = Math.max(0, -swing) * 1.1;
+      /* prop */
+      for (const set of allProps) {
+        set.phone.visible = false; set.pizza.visible = false; set.knife.visible = false;
+        set.slip.visible = false; set.torch.visible = false;
+      }
+      if (p.prop) {
+        const set = p.propArm === "L" ? propsL : propsR;
+        if (set[p.prop]) set[p.prop].visible = true;
+      }
+      /* face */
+      drawFace(face.g, p);
+      face.tex.needsUpdate = true;
+    },
+    setTint(hex) {
+      const t = new T.Color(hex || "#ffffff");
+      for (const { m, base } of reg) {
+        m.color.copy(base).multiply(t);
+      }
+    },
+    faceCamera(cam) {
+      const dx = cam.position.x - root.position.x;
+      const dz = cam.position.z - root.position.z;
+      root.rotation.y = Math.atan2(dx, dz);
+    },
+    setVisible(v) { root.visible = v; },
+  };
+  api.root.userData.figure = true;
+  return api;
+}
+
+const actors = {};
+const FIG_FILL = 0.768;   // the old cut-outs filled 786 of their 1024 px
+function makeActor(cfg = {}) {
+  const fig = buildFigure(cfg);
+  const height = cfg.height || FIG.H;
+  const baseScale = (height / FIG.H) * FIG_FILL;
+  fig.root.scale.setScalar(baseScale);
+  fig.setPose(pose());
+  fig.setVisible(false);
+  return {
+    id: cfg.id, cfg, fig, height, baseScale,
+    root: fig.root,
+    setPose(p) { fig.setPose(p); },
+    setVisible(v) { fig.setVisible(v); },
+    setTint(hex) { fig.setTint(hex); },
+    faceCamera(cam) { fig.faceCamera(cam); },
+  };
 }
 
 /* ══════════════════════ 4 · SETS ════════════════════════════════════════ */
@@ -1119,11 +1328,10 @@ const ACTOR_DEFS = {
   deputy: { color: "#EDEDE5", color2: "#C9C8C0", pants: "#1E2A42", hair: "short", hairColor: "#241B12", outfit: "uniform", headR: 110 },
   child: { color: "#FFDCE6", color2: "#E8BCC8", pants: "#8AA0D0", hair: "ponytail", hairColor: "#8A5A28", outfit: "hoodie", accent: "#FF9AB0", headR: 116 },
 };
-const actors = {};
 for (const [id, def] of Object.entries(ACTOR_DEFS)) {
   const a = makeActor({ id, ...def, height: id === "child" ? 1.42 : 2.08 });
-  scene.add(a.sprite);
-  a.shadow = contactShadow(scene, 0.62);
+  scene.add(a.root);
+  a.shadow = contactShadow(scene, 0.66);
   a.setVisible(false);
   a.shadow.visible = false;
   actors[id] = a;
@@ -1131,13 +1339,13 @@ for (const [id, def] of Object.entries(ACTOR_DEFS)) {
 
 function placeActor(id, x, y, z, opts = {}) {
   const a = actors[id];
-  a.sprite.position.set(x, y, z);
-  const sc = opts.scale || 1;
-  a.sprite.scale.set(a.height * 0.5 * sc, a.height * sc, 1);
+  a.root.position.set(x, y, z);
+  const sc = (opts.scale || 1) * a.baseScale;
+  a.root.scale.setScalar(sc);
   a.shadow.position.set(x, (opts.groundY ?? 0) + 0.02, z);
-  const hs = sc * 1.05;
+  const hs = sc * 1.08;
   a.shadow.scale.set(hs, hs, 1);
-  a.mat.color.set(opts.tint || "#ffffff");
+  a.setTint(opts.tint || "#ffffff");
   a.setVisible(true);
   a.shadow.visible = true;
   return a;
@@ -1147,6 +1355,9 @@ function resetCast() {
     a.setVisible(false);
     a.shadow.visible = false;
   }
+}
+function faceCast() {
+  for (const a of Object.values(actors)) if (a.root.visible) a.faceCamera(camera);
 }
 
 /* ══════════════════════ 6 · APP SCREEN ══════════════════════════════════ */
@@ -1745,6 +1956,7 @@ stage.start((t, st) => {
   }
 
   const { focus, aperture, warm, shake } = directShot(shot, t, p, st);
+  faceCast();
 
   if (shake > 0) {
     const amp = shake * 0.005;
