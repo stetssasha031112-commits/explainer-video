@@ -42,15 +42,15 @@ const ENDCARD_T = 81.55;
 
 /* ── озвучка: где кто говорит (секунды мастер-таймлайна) ─────────────────── */
 const VO = [
-  { id: "d1", t: 8.60,  text: "Так. Это я уже видел." },
-  { id: "d2", t: 13.20, text: "Главное — не выходи из машины. И не смотри на вспышку. Считай до десяти." },
-  { id: "d3", t: 20.80, text: "Открываешь бардачок. Воду — себе. Радио — на волну гражданской обороны." },
-  { id: "d4", t: 29.00, text: "Вот это — на вентиляцию. Так. Ещё вот это — на стёкла." },
-  { id: "d5", t: 35.80, text: "Теперь ложись ниже окна и жди. Волна идёт быстро." },
+  { id: "d1", t: 8.60,  text: "Так. Я это уже видел." },
+  { id: "d2", t: 13.20, text: "Не выходи из машины. И не смотри на вспышку. Считай до десяти." },
+  { id: "d3", t: 20.80, text: "Быстрее. Открываешь бардачок. Воду себе. Радио на волну ГО." },
+  { id: "d4", t: 29.00, text: "Вот это на вентиляцию. Быстрее. Ещё вот это на стёкла." },
+  { id: "d5", t: 35.80, text: "Ложись ниже окна. И жди. Волна идёт быстро." },
   { id: "d6", t: 52.00, text: "Пять. Четыре. Три. Два." },
   { id: "a1", t: 77.60, text: "А что за хуйня, блять?" },
 ];
-const VO_DUR = { d1: 2.398, d2: 5.151, d3: 5.495, d4: 4.118, d5: 3.774, d6: 3.430, a1: 1.86 };
+const VO_DUR = { d1: 1.664, d2: 3.654, d3: 3.935, d4: 3.083, d5: 3.096, d6: 2.819, a1: 1.72 };
 
 const SHOTS = [
   { id: "drive",  t0: 0.0,  t1: FLASH_T },   // 0–7.25   ночная трасса, вид снаружи
@@ -125,7 +125,7 @@ renderer.setPixelRatio(1);
 renderer.setSize(stage.W, stage.H, false);
 renderer.shadowMap.enabled = false;
 renderer.toneMapping = T.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.30;
+renderer.toneMappingExposure = 1.38;
 renderer.outputColorSpace = T.SRGBColorSpace;
 
 const scene = new T.Scene();
@@ -164,7 +164,7 @@ function buildEnv() {
   return env;
 }
 scene.environment = buildEnv();
-scene.environmentIntensity = 0.42;
+scene.environmentIntensity = 0.95;
 
 /* ══════════════════════ 2 · TEXTURES ════════════════════════════════════ */
 
@@ -251,13 +251,13 @@ const ROUGH = {
 
 const MAT = {
   asphalt: new T.MeshStandardMaterial({
-    color: 0x6E747C, map: TEX.asphalt, roughnessMap: ROUGH.asphalt,
-    roughness: 0.72, metalness: 0.30, envMapIntensity: 1.1,
+    color: 0x7C838C, map: TEX.asphalt, roughnessMap: ROUGH.asphalt,
+    roughness: 0.68, metalness: 0.18, envMapIntensity: 1.4,
   }),
-  soil: new T.MeshStandardMaterial({ color: 0x191512, roughness: 1.0, metalness: 0.0 }),
-  tree: new T.MeshStandardMaterial({ color: 0x16261F, roughness: 1.0, metalness: 0.0 }),
+  soil: new T.MeshStandardMaterial({ color: 0x262019, roughness: 1.0, metalness: 0.0 }),
+  tree: new T.MeshStandardMaterial({ color: 0x22362C, roughness: 1.0, metalness: 0.0 }),
   bark: new T.MeshStandardMaterial({ color: 0x1C1712, roughness: 1.0 }),
-  paint: new T.MeshStandardMaterial({ color: 0x232B36, metalness: 0.85, roughness: 0.34, envMapIntensity: 1.4 }),
+  paint: new T.MeshStandardMaterial({ color: 0x4A5766, metalness: 0.35, roughness: 0.42, envMapIntensity: 1.8 }),
   plastic: new T.MeshStandardMaterial({ color: 0x0E1014, roughness: 0.78, metalness: 0.08 }),
   dash: new T.MeshStandardMaterial({ color: 0x14171D, map: TEX.dash, roughness: 0.92, metalness: 0.04 }),
   seat: new T.MeshStandardMaterial({ color: 0x24272E, roughness: 0.96 }),
@@ -319,6 +319,7 @@ const dashTex = canvasTex(64, 256, (g, w, h) => {
 dashTex.anisotropy = 8;
 
 const world = new T.Group();
+world.position.x = -2.6;      // наша машина — по центру правой полосы
 scene.add(world);
 
 plane(world, 520, ROAD_LEN, 0, -0.02, -ROAD_LEN / 2 + 60, MAT.soil, { rx: -PI / 2 });
@@ -417,6 +418,29 @@ world.add(signGroup);
   }
 }
 
+/* — фонари вдоль трассы: главный источник «нормального» света — */
+const lampLights = [];
+{
+  for (let i = 0; i < 4; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const g = new T.Group();
+    g.position.set(side * 7.6, 0, 26 - i * 62);
+    box(g, 0.13, 7.4, 0.13, 0, 3.7, 0, postMat);
+    box(g, 1.6, 0.10, 0.10, -side * 0.75, 7.35, 0, postMat);
+    box(g, 0.52, 0.14, 0.30, -side * 1.45, 7.28, 0, neon(0xFFD9A0, 1.9));
+    const pl = new T.PointLight(0xFFB268, 70, 52, 2.0);
+    pl.position.set(-side * 1.45, 7.0, 0);
+    g.add(pl);
+    lampLights.push(pl);
+    // тёплое пятно на асфальте
+    const lp = plane(g, 13, 13, -side * 1.45, 0.05, 0, new T.MeshBasicMaterial({
+      map: TEX.pool, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+      color: new T.Color(0xFFB877), opacity: 0.30, toneMapped: false,
+    }), { rx: -PI / 2 });
+    world.add(g);
+  }
+}
+
 /* ══════════════════════ 5 · CAR ═════════════════════════════════════════ */
 
 const car = new T.Group();
@@ -425,8 +449,8 @@ scene.add(car);
 const body = box(car, 1.86, 0.60, 4.45, 0, 0.66, 0, MAT.paint);
 box(car, 1.70, 0.55, 2.15, 0, 1.20, 0.05, MAT.paint);        // cabin shell
 box(car, 1.72, 0.10, 2.20, 0, 1.50, 0.05, MAT.paint);        // roof
-box(car, 1.90, 0.16, 0.30, 0, 0.44, -2.15, MAT.plastic);     // front bumper
-box(car, 1.90, 0.16, 0.30, 0, 0.44, 2.15, MAT.plastic);
+box(car, 1.90, 0.20, 0.34, 0, 0.40, -2.12, MAT.plastic);     // front bumper
+box(car, 1.90, 0.20, 0.34, 0, 0.40, 2.12, MAT.plastic);
 // wheels
 for (const [wx, wz] of [[-0.86, -1.42], [0.86, -1.42], [-0.86, 1.38], [0.86, 1.38]]) {
   const w = new T.Mesh(new T.CylinderGeometry(0.34, 0.34, 0.22, 14), MAT.rubber);
@@ -436,8 +460,22 @@ for (const [wx, wz] of [[-0.86, -1.42], [0.86, -1.42], [-0.86, 1.38], [0.86, 1.3
 }
 // lights
 const headLampMat = neon(0xFFF0D0, 2.4);
-box(car, 0.34, 0.13, 0.06, -0.62, 0.78, -2.24, headLampMat);
-box(car, 0.34, 0.13, 0.06, 0.62, 0.78, -2.24, headLampMat);
+const lampGeo = new T.CylinderGeometry(0.115, 0.115, 0.05, 18);
+for (const lx of [-0.62, 0.62]) {
+  const lamp = new T.Mesh(lampGeo, headLampMat);
+  lamp.rotation.x = PI / 2;
+  lamp.position.set(lx, 0.80, -2.26);
+  car.add(lamp);
+  const ring = new T.Mesh(new T.TorusGeometry(0.125, 0.016, 6, 18), MAT.chrome);
+  ring.position.set(lx, 0.80, -2.27);
+  car.add(ring);
+}
+// решётка и хром по «шестёрке»
+box(car, 0.72, 0.20, 0.03, 0, 0.78, -2.27, new T.MeshStandardMaterial({ color: 0x0A0B0D, roughness: 0.6, metalness: 0.5 }));
+box(car, 0.78, 0.03, 0.04, 0, 0.78, -2.28, MAT.chrome);
+box(car, 0.78, 0.03, 0.04, 0, 0.72, -2.28, MAT.chrome);
+box(car, 1.92, 0.09, 0.10, 0, 0.50, -2.26, MAT.chrome);   // передний бампер-хром
+box(car, 1.92, 0.09, 0.10, 0, 0.50, 2.26, MAT.chrome);    // задний
 const tailMat = neon(0xFF2A18, 1.3);
 box(car, 0.30, 0.10, 0.05, -0.66, 0.80, 2.24, tailMat);
 box(car, 0.30, 0.10, 0.05, 0.66, 0.80, 2.24, tailMat);
@@ -446,15 +484,15 @@ box(car, 0.42, 0.12, 0.03, 0, 0.62, 2.25, MAT.white);        // plate
 // headlight beams (real spotlights, no fake cones)
 const headlights = [];
 for (const hx of [-0.62, 0.62]) {
-  const sl = new T.SpotLight(0xFFEFD6, 650, 95, 0.60, 0.55, 1.45);
+  const sl = new T.SpotLight(0xFFEFD6, 12, 60, 0.56, 0.78, 1.05);
   sl.position.set(hx, 0.78, -2.2);
   sl.target.position.set(hx * 1.9, -0.9, -30);
   car.add(sl, sl.target);
   headlights.push(sl);
 }
 // pool of light on the asphalt just ahead
-const pool = plane(car, 11, 34, 0, 0.03, -16, new T.MeshBasicMaterial({ map: TEX.pool, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: new T.Color(0x9FC4FF), toneMapped: false }), { rx: -PI / 2 });
-pool.material.color.set(0x9FC4FF);
+const pool = plane(car, 11, 34, 0, 0.03, -16, new T.MeshBasicMaterial({ map: TEX.pool, transparent: true, depthWrite: false, blending: T.AdditiveBlending, color: new T.Color(0x7FA6E8), toneMapped: false }), { rx: -PI / 2 });
+pool.material.color.set(0x7FA6E8);
 
 /* — салон — */
 const cabin = new T.Group();
@@ -464,7 +502,7 @@ car.add(cabin);
 const dashBoard = box(cabin, 1.76, 0.24, 0.62, 0, 1.00, -1.12, MAT.dash);
 box(cabin, 1.76, 0.10, 0.22, 0, 1.13, -1.40, MAT.dash);      // верх торпедо
 const cluster = box(cabin, 0.52, 0.15, 0.05, -0.36, 1.09, -0.90, MAT.plastic);
-const clusterGlow = plane(cabin, 0.40, 0.10, -0.36, 1.06, -0.880, neon(0xFF9A3E, 1.15));
+const clusterGlow = plane(cabin, 0.40, 0.10, -0.36, 1.06, -0.880, neon(0xFF9A3E, 2.10));
 clusterGlow.material.transparent = true;
 clusterGlow.material.opacity = 0.85;
 // steering wheel
@@ -511,6 +549,10 @@ const tape2 = plane(cabin, 0.32, 0.050, -0.10, 0.925, -0.972, MAT.white, { rz: -
 tape1.material = tape1.material.clone();
 tape2.material = tape2.material.clone();
 
+// свет в салоне — тёплая полоса по торпедо, видно через лобовое
+const cabinGlowStrip = plane(cabin, 1.5, 0.05, 0, 1.02, -1.30, neon(0xFFB060, 1.6));
+cabinGlowStrip.rotation.x = 0.25;
+const domeLight = plane(cabin, 0.5, 0.16, 0, 1.58, 0.02, neon(0xFFE2B8, 1.1), { rx: PI / 2 });
 // rear-view mirror
 const mirror = box(cabin, 0.24, 0.075, 0.03, 0.10, 1.44, -0.62, new T.MeshStandardMaterial({
   color: 0x0A0E13, metalness: 0.95, roughness: 0.1,
@@ -603,7 +645,86 @@ car.add(door);
 box(door, 0.06, 0.66, 1.35, 0, 0, 0, MAT.paint);
 box(door, 0.05, 0.42, 0.95, -0.02, 0.12, -0.05, MAT.glass);
 
+
+/* ══════════════════════ 5b · ТРАФИК НА ТРАССЕ ══════════════════════════ */
+
+const traffic = new T.Group();
+scene.add(traffic);
+
+const glassCar = new T.MeshStandardMaterial({
+  color: 0x0A1017, metalness: 0.9, roughness: 0.08, envMapIntensity: 1.5,
+});
+const tyreGeo = new T.CylinderGeometry(0.33, 0.33, 0.21, 12);
+
+function makeTrafficCar(hex) {
+  const g = new T.Group();
+  const paint = new T.MeshStandardMaterial({ color: hex, metalness: 0.30, roughness: 0.44, envMapIntensity: 1.9 });
+  box(g, 1.78, 0.54, 4.15, 0, 0.62, 0, paint);
+  box(g, 1.60, 0.50, 2.00, 0, 1.12, 0.10, paint);          // кабина
+  box(g, 1.62, 0.08, 2.04, 0, 1.38, 0.10, paint);          // крыша
+  box(g, 1.64, 0.30, 0.05, 0, 1.14, -0.92, glassCar);      // лобовое
+  box(g, 1.64, 0.26, 0.05, 0, 1.14, 1.10, glassCar);       // заднее
+  box(g, 1.84, 0.10, 0.10, 0, 0.47, -2.08, MAT.chrome);
+  box(g, 1.84, 0.10, 0.10, 0, 0.47, 2.08, MAT.chrome);
+  for (const [wx, wz] of [[-0.84, -1.34], [0.84, -1.34], [-0.84, 1.30], [0.84, 1.30]]) {
+    const w = new T.Mesh(tyreGeo, MAT.rubber);
+    w.rotation.z = PI / 2;
+    w.position.set(wx, 0.33, wz);
+    g.add(w);
+  }
+  // фары и задние габариты
+  const head = neon(0xFFF6DC, 5.0);
+  const bulbGeo = new T.SphereGeometry(0.075, 8, 6);
+  const tail = neon(0xFF2A10, 1.5);
+  for (const lx of [-0.60, 0.60]) {
+    const l = new T.Mesh(lampGeo, head);
+    l.rotation.x = PI / 2;
+    l.position.set(lx, 0.78, -2.10);
+    g.add(l);
+    const bulb = new T.Mesh(bulbGeo, head);
+    bulb.position.set(lx, 0.78, -2.16);
+    g.add(bulb);
+    box(g, 0.26, 0.10, 0.04, lx, 0.80, 2.10, tail);
+  }
+  // пятно света перед встречной машиной
+  const p = plane(g, 8.5, 26, 0, 0.035, -13, new T.MeshBasicMaterial({
+    map: TEX.pool, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    color: new T.Color(0xFFE7C0), toneMapped: false, opacity: 0.5,
+  }), { rx: -PI / 2 });
+  g.userData.pool = p;
+  return g;
+}
+
+const TRAFFIC = [
+  { color: 0x9B1C16, t0: 0.6,  z0: -210, v: 27, dir: 1 },   // красная, встречная — проходит в момент вспышки
+  { color: 0xC9C6BC, t0: 3.0,  z0: -215, v: 25, dir: 1 },   // светлая, встречная
+  { color: 0x2C4D86, t0: 1.4,  z0: 100,  v: 28, dir: -1 },  // синяя, обгоняет слева
+  { color: 0x2F4A33, t0: 15.0, z0: -200, v: 30, dir: 1 },   // тёмно-зелёная, уже в зареве
+  { color: 0x7A5A28, t0: 72.0, z0: -180, v: 28, dir: 1 },   // последняя — сквозь пепел
+];
+
+for (const c of TRAFFIC) {
+  c.obj = makeTrafficCar(c.color);
+  c.obj.position.set(-5.3, 0, c.z0);
+  c.obj.visible = false;
+  traffic.add(c.obj);
+}
+
+function updateTraffic(t) {
+  for (const c of TRAFFIC) {
+    const z = c.z0 + c.dir * c.v * (t - c.t0);
+    const on = t >= c.t0 - 0.5 && z > -280 && z < 70;
+    c.obj.visible = on;
+    if (on) {
+      c.obj.position.z = z;
+      // встречная машина всегда светит фарами; попутная видна габаритами
+      c.obj.userData.pool.visible = c.dir > 0;
+    }
+  }
+}
+
 /* ══════════════════════ 6 · ВСПЫШКА / ГРИБ ═════════════════════════════ */
+
 
 const MX = -18, MZ = -430;
 
@@ -696,20 +817,23 @@ const blastFill = new T.PointLight(0xFF8A3C, 0.0, 60, 2.0);
 blastFill.position.set(-1.4, 1.5, -3.2);
 car.add(blastFill);
 
-const moon = new T.DirectionalLight(0xA8C6F0, 0.95);
+const moon = new T.DirectionalLight(0xA8C6F0, 1.65);
 moon.position.set(40, 70, 30);
 scene.add(moon);
-const hemi = new T.HemisphereLight(0x27435C, 0x090B10, 1.05);
+const rimLight = new T.DirectionalLight(0x7FA8D8, 0.55);
+rimLight.position.set(-38, 26, 34);
+scene.add(rimLight);
+const hemi = new T.HemisphereLight(0x3E6280, 0x101319, 2.20);
 const hemiSkyNight = new T.Color(0x27435C);
 const hemiSkyGlow = new T.Color(0xB4692F);
 scene.add(hemi);
-const dashFill = new T.PointLight(0xFF8A3E, 0.18, 1.9, 2.0);
+const dashFill = new T.PointLight(0xFF8A3E, 0.45, 2.4, 2.0);
 dashFill.position.set(0.02, 1.04, -0.86);
 cabin.add(dashFill);
-const cabinFill = new T.PointLight(0x8FB4DC, 0.38, 4.2, 2.0);
+const cabinFill = new T.PointLight(0xBBD3EC, 0.95, 4.6, 2.0);
 cabinFill.position.set(-0.10, 1.40, 0.18);
 cabin.add(cabinFill);
-const clusterLight = new T.PointLight(0xFF8A3E, 0.55, 1.35, 2.0);
+const clusterLight = new T.PointLight(0xFF8A3E, 0.85, 1.6, 2.0);
 clusterLight.position.set(-0.36, 1.00, -1.02);
 cabin.add(clusterLight);
 
@@ -751,14 +875,14 @@ function directShot(shot, t, p, st) {
   switch (shot.id) {
     case "drive":
       P.set(-3.2, 1.02, lerp(9.2, 10.1, k));
-      L.set(0.5, 1.02, -8);
+      L.set(-1.0, 1.02, -22);
       fov = lerp(48, 44, k); amp = 0.9;
       wheel.rotation.z = Math.sin(t * 1.7) * 0.06;
       break;
     case "flash": {
       const j = Math.exp(-(t - FLASH_T) * 2.0);
       P.set(-3.2 + noise2D(t * 8, 1, 4) * 0.05 * j, 1.02, 10.0 + 0.15 * j);
-      L.set(0.5, 1.1, -8);
+      L.set(-1.0, 1.1, -22);
       fov = lerp(44, 58, ease(clamp((t - FLASH_T) / 2.4, 0, 1)));
       amp = 1 + 2.6 * j;
       wheel.rotation.z = 0.22 * clamp((t - FLASH_T) / 0.5, 0, 1);
@@ -780,14 +904,14 @@ function directShot(shot, t, p, st) {
       fov = lerp(44, 38, k); amp = 0.5;
       break;
     case "rules3":
-      P.set(lerp(3.4, 2.9, k), 1.34, lerp(-8.4, -7.4, k));
-      L.set(0.0, 1.15, 0.6);
-      fov = lerp(48, 42, k); amp = 0.45;
+      P.set(lerp(4.8, 4.1, k), 1.58, lerp(-11.0, -9.8, k));
+      L.set(-0.2, 1.12, -0.8);
+      fov = lerp(42, 36, k); amp = 0.45;
       break;
     case "rules4":
-      P.set(lerp(1.1, 0.7, k), 1.52, lerp(-5.6, -4.8, k));
-      L.set(-0.15, 1.16, -0.4);
-      fov = lerp(40, 33, k); amp = 0.45;
+      P.set(lerp(1.7, 1.2, k), 1.74, lerp(-9.6, -8.4, k));
+      L.set(-0.3, 1.20, -1.3);
+      fov = lerp(40, 34, k); amp = 0.45;
       break;
     case "duck":
       P.set(lerp(0.9, 0.4, k), lerp(0.44, 0.32, k), lerp(8.8, 9.8, k));
@@ -960,10 +1084,17 @@ function drawGrade(ctx, W, H, t) {
 function drawVignette(ctx, W, H) {
   const vg = ctx.createRadialGradient(W / 2, H * 0.47, H * 0.16, W / 2, H * 0.5, H * 0.78);
   vg.addColorStop(0, "rgba(0,0,0,0)");
-  vg.addColorStop(0.6, "rgba(2,4,7,0.30)");
-  vg.addColorStop(1, "rgba(0,2,4,0.90)");
+  vg.addColorStop(0.62, "rgba(2,4,7,0.20)");
+  vg.addColorStop(1, "rgba(0,2,4,0.72)");
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
+  // нижняя «шторка»: гасит пересвет фар у нижней кромки и даёт место под подписи
+  const sc = ctx.createLinearGradient(0, H * 0.72, 0, H);
+  sc.addColorStop(0, "rgba(0,0,0,0)");
+  sc.addColorStop(0.55, "rgba(2,3,6,0.34)");
+  sc.addColorStop(1, "rgba(2,3,6,0.70)");
+  ctx.fillStyle = sc;
+  ctx.fillRect(0, H * 0.72, W, H * 0.28);
 }
 
 function drawGrain(ctx, W, H, t, amt = 0.085) {
@@ -988,9 +1119,9 @@ function flashAmount(t) {
 
 function shockFlash(t) {
   if (t < SHOCK_T) return 0;
-  const a = clamp((t - SHOCK_T) / 0.10, 0, 1);
-  const d = 1 - clamp((t - SHOCK_T - 0.10) / 1.2, 0, 1);
-  return a * d;
+  const a = clamp((t - SHOCK_T) / 0.08, 0, 1);
+  const d = 1 - clamp((t - SHOCK_T - 0.08) / 0.62, 0, 1);
+  return a * d * 0.78;
 }
 
 /* ══════════════════════ 9 · КАРТОЧКИ ПРАВИЛ ═════════════════════════════ */
@@ -1138,6 +1269,7 @@ stage.start((t, st) => {
   dashTex.offset.y = -(dist / 9.0);
   updateTrees(dist);
   updatePosts(dist);
+  updateTraffic(t);
 
   /* — свет — */
   const after = clamp((t - FLASH_T) / 1.2, 0, 1);
@@ -1174,14 +1306,14 @@ stage.start((t, st) => {
   scene.background = bgCol;
   fogCol.copy(bgCol);
   scene.fog.color = fogCol;
-  scene.fog.density = lerp(0.0105, 0.020, clamp((t - SHOCK_T) / 4, 0, 1)) + 0.006 * clamp((t - 20) / 40, 0, 1);
+  scene.fog.density = lerp(0.0105, 0.0135, clamp((t - SHOCK_T) / 5, 0, 1)) + 0.005 * clamp((t - 20) / 40, 0, 1);
 
   /* — фары гаснут на ударной волне — */
   const lightsAlive = t < SHOCK_T ? 1 : clamp(1 - (t - SHOCK_T) / 0.25, 0, 1);
-  for (const hl of headlights) hl.intensity = 480 * lightsAlive;
+  for (const hl of headlights) hl.intensity = 12 * lightsAlive;
   headLampMat.color.setScalar(2.4 * lightsAlive + 0.02);
   tailMat.color.setScalar(1.3 * lightsAlive + 0.02);
-  pool.material.opacity = 0.26 * lightsAlive;
+  pool.material.opacity = 0.11 * lightsAlive;
 
   /* — элементы сцены по времени — */
   const gloveOpen = clamp((t - 21.6) / 0.9, 0, 1);
@@ -1237,7 +1369,7 @@ stage.start((t, st) => {
   renderer.render(scene, camera);
 
   const gradeWarm = clamp((t - FLASH_T) / 3, 0, 1);
-  st.ctx.filter = `contrast(${lerp(1.16, 1.10, gradeWarm).toFixed(3)}) saturate(${lerp(1.05, 1.14, gradeWarm).toFixed(3)}) brightness(${lerp(0.96, 1.0, gradeWarm).toFixed(3)})`;
+  st.ctx.filter = `contrast(${lerp(1.10, 1.08, gradeWarm).toFixed(3)}) saturate(${lerp(1.06, 1.16, gradeWarm).toFixed(3)}) brightness(${lerp(1.06, 1.10, gradeWarm).toFixed(3)})`;
   st.ctx.drawImage(renderer.domElement, 0, 0, st.W, st.H);
   st.ctx.filter = "none";
 
@@ -1245,10 +1377,10 @@ stage.start((t, st) => {
   drawVignette(st.ctx, st.W, st.H);
 
   // пыль в салоне после волны
-  const dust = clamp((t - SHOCK_T) / 1.5, 0, 1) * (1 - clamp((t - 74) / 10, 0, 1) * 0.6);
+  const dust = clamp((t - SHOCK_T) / 2.4, 0, 1) * (1 - clamp((t - 74) / 10, 0, 1) * 0.6);
   if (dust > 0.01) {
     st.ctx.save();
-    st.ctx.globalAlpha = 0.35 * dust;
+    st.ctx.globalAlpha = 0.18 * dust;
     const g = st.ctx.createRadialGradient(st.W * 0.5, st.H * 0.55, st.H * 0.05, st.W * 0.5, st.H * 0.5, st.H * 0.75);
     g.addColorStop(0, "rgba(150,132,112,0.0)");
     g.addColorStop(0.7, "rgba(126,110,92,0.35)");
