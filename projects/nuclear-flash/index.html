@@ -34,7 +34,9 @@ const FONT = 'StorySans, Inter, "Segoe UI", Roboto, Arial, sans-serif';
 const PI = Math.PI, TAU = Math.PI * 2;
 const HILITE = "#FFE14D";
 
-const DURATION = 85;
+const DURATION = 50;                 // реальная длина ролика
+const TL = 85;                       // внутренняя шкала, в ней заданы все тайминги
+const TIME_SCALE = TL / DURATION;    // 1.7 — картинка играет быстрее, реплики те же
 const RES = 0.62;
 const FLASH_T = 7.25;
 const SHOCK_T = 61.5;
@@ -46,7 +48,7 @@ const VO = [
   { id: "d2", t: 13.20, text: "Не выходи из машины. И не смотри на вспышку. Считай до десяти." },
   { id: "d3", t: 20.80, text: "Быстрее. Открываешь бардачок. Воду себе. Радио на волну ГО." },
   { id: "d4", t: 29.00, text: "Вот это на вентиляцию. Быстрее. Ещё вот это на стёкла." },
-  { id: "d5", t: 35.80, text: "Ложись ниже окна. И жди. Волна идёт быстро." },
+  { id: "d5", t: 39.60, text: "Ложись ниже окна. И жди. Волна идёт быстро." },
   { id: "d6", t: 52.00, text: "Пять. Четыре. Три. Два." },
   { id: "a1", t: 77.60, text: "А что за хуйня, блять?" },
 ];
@@ -65,7 +67,7 @@ const SHOTS = [
   { id: "shock",  t0: SHOCK_T, t1: 65.5 },   // ударная волна
   { id: "settle", t0: 65.5, t1: 71.0 },      // пыль оседает, счётчик
   { id: "exit",   t0: 71.0, t1: 77.0 },      // дверь, выход
-  { id: "wide",   t0: 77.0, t1: DURATION },  // гриб, пепел, вопрос
+  { id: "wide",   t0: 77.0, t1: TL },        // гриб, пепел, вопрос
 ];
 
 /* ── субтитры: режем реплику на фразы, время — по числу букв ─────────────── */
@@ -97,9 +99,10 @@ const CAPTIONS = (() => {
     const total = chunks.reduce((a, c) => a + c.length, 0);
     let acc = 0;
     for (const c of chunks) {
-      const t0 = v.t + (acc / total) * dur;
+      const base = v.t / TIME_SCALE;          // реальный старт реплики
+      const t0 = base + (acc / total) * dur;  // dur — уже секунды звука
       acc += c.length;
-      const t1 = v.t + (acc / total) * dur;
+      const t1 = base + (acc / total) * dur;
       out.push({ t0: t0 - 0.04, t1: t1 + 0.12, text: c });
     }
   }
@@ -1175,9 +1178,12 @@ const RULES = [
   { t0: 13.30, t1: 19.70, n: "1", l1: "НЕ ВЫХОДИ", l2: "И НЕ СМОТРИ НА ВСПЫШКУ" },
   { t0: 20.90, t1: 28.20, n: "2", l1: "БАРДАЧОК", l2: "ВОДА · РАДИО · ГО" },
   { t0: 29.10, t1: 35.20, n: "3", l1: "ЗАКЛЕЙ", l2: "ВЕНТИЛЯЦИЮ" },
-  { t0: 36.00, t1: 43.40, n: "4", l1: "ЗАКЛЕЙ", l2: "СТЁКЛА" },
-  { t0: 44.30, t1: 51.40, n: "5", l1: "ЛОЖИСЬ", l2: "НИЖЕ ОКНА" },
+  { t0: 36.00, t1: 39.30, n: "4", l1: "ЗАКЛЕЙ", l2: "СТЁКЛА" },
+  { t0: 39.60, t1: 46.60, n: "5", l1: "ЛОЖИСЬ", l2: "НИЖЕ ОКНА" },
 ];
+
+// Карточки привязаны к монтажу: обе границы в реальном времени.
+RULES.forEach((r) => { r.t0 /= TIME_SCALE; r.t1 /= TIME_SCALE; });
 
 function drawRuleCards(ctx, t, st) {
   for (const r of RULES) {
@@ -1298,7 +1304,8 @@ function drawCaptions(ctx, t, st) {
 
 /* ══════════════════════ 10 · КАДР ══════════════════════════════════════ */
 
-stage.start((t, st) => {
+stage.start((tRaw, st) => {
+  const t = tRaw * TIME_SCALE;   // сжимаем внутреннюю шкалу в реальное время
   const shot = currentShot(t);
   const p = clamp((t - shot.t0) / (shot.t1 - shot.t0), 0, 1);
   const RW = Math.round(st.W * RES), RH = Math.round(st.H * RES);
@@ -1477,8 +1484,8 @@ stage.start((t, st) => {
     st.ctx.fillText("СЛЕДУЕТ", st.W / 2, st.H * 0.56 + 76);
     st.ctx.restore();
   } else {
-    drawRuleCards(st.ctx, t, st);
-    drawCaptions(st.ctx, t, st);
+    drawRuleCards(st.ctx, tRaw, st);
+    drawCaptions(st.ctx, tRaw, st);
   }
 });
 </script>

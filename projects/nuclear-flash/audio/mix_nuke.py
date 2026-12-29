@@ -14,7 +14,8 @@ import numpy as np
 from scipy import signal
 
 SR = 48000
-DUR = 85.0
+DUR = 85.0                       # внутренняя шкала
+TARGET_DUR = float(os.environ.get("TARGET_DUR", "50"))
 VO_DIR = os.environ.get("VO_DIR", ".scratch/vo_nuke")
 OUT = os.environ.get("OUT_WAV", "out/nuke-master.wav")
 
@@ -177,26 +178,67 @@ rt3 = np.arange(rl2) / SR
 ring_track = 0.020 * np.sin(2 * np.pi * 5400 * rt3) * np.exp(-rt3 * 0.22)
 ring[int(62.2 * SR):int(62.2 * SR) + rl2] += ring_track[:max(0, n - int(62.2 * SR))]
 
-# ══════════════════════ 5 · МИКС ═════════════════════════════════════════
-bed = (engine[:, None] + tyres[:, None] + wind[:, None] + radio[:, None]
-       + radio_static[:, None] + flash[:, None] + drone[:, None]
-       + riser_track[:, None] + shock[:, None] + geiger[:, None] + ring[:, None])
+# ══════════════════════ 5 · БЕД СЖИМАЕМ, ГОЛОС ОСТАЁТСЯ ЖИВЫМ ═══════════════
+# Картинка ужата до TARGET_DUR (всё внутри быстрее в 85/50 = 1.7 раза), поэтому
+# бед (мотор, вспышка, волна, счётчик) прогоняем через atempo — тембр сохраняется,
+# а реплики доктора кладём в новые точки натуральной скоростью: так речь остаётся
+# разборчивой, а паузы между репликами схлопываются.
+TS = TARGET_DUR / DUR              # 50/85 = 0.588
+n50 = int(round(TARGET_DUR * SR))
+
+
+def write_wav(path, track):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    pcm = (np.clip(track, -1, 1) * 32767).astype("<i2")
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
+
+
+def place_into(track, clip, at, gain=1.0):
+    i = int(round(at * SR))
+    if i < 0 or i >= len(track):
+        return
+    m = min(len(clip), len(track) - i)
+    if m > 0:
+        track[i:i + m] += clip[:m] * gain
+
 
 # хвост тишины после ударной волны — «звон в ушах»
 silence = np.ones(n)
 silence[int(61.5 * SR):int(63.6 * SR)] = 0.22
+
+bed = (engine[:, None] + tyres[:, None] + wind[:, None] + radio[:, None]
+       + radio_static[:, None] + flash[:, None] + drone[:, None]
+       + riser_track[:, None] + shock[:, None] + geiger[:, None] + ring[:, None])
 bed *= silence[:, None]
+bed *= 0.9
+
+bed85 = OUT.replace(".wav", "-bed85.wav")
+bed50 = OUT.replace(".wav", "-bed50.wav")
+write_wav(bed85, bed)
+subprocess.run([
+    "ffmpeg", "-y", "-v", "error", "-i", bed85,
+    "-af", "atempo=%.6f" % (1.0 / TS), "-ar", str(SR), "-c:a", "pcm_s16le", bed50,
+], check=True)
+bed = load_wav(bed50)
+if len(bed) < n50:
+    bed = np.vstack([bed, np.zeros((n50 - len(bed), 2))])
+bed = bed[:n50]
 
 VO = [
     ("d1", 8.60), ("d2", 13.20), ("d3", 20.80), ("d4", 29.00),
-    ("d5", 35.80), ("d6", 52.00), ("a1", 77.60), ("b1", 78.72),
+    ("d5", 39.60), ("d6", 52.00), ("a1", 77.60), ("b1", 78.72),
 ]
-vo = np.zeros((n, 2))
+vo = np.zeros((n50, 2))
 for name, at in VO:
     clip = load_wav(os.path.join(VO_DIR, name + ".wav"))
     peak = np.max(np.abs(clip)) or 1.0
     clip = clip / peak * 0.92
-    place(vo, clip, at)
+    clip = clip[: max(0, int(TS * DUR * SR))]      # реплика не вылезает за конец
+    place_into(vo, clip, at * TS)
 
 # ducking под голосом
 vo_env = np.abs(vo).max(axis=1)
@@ -204,23 +246,16 @@ vo_env = lp(vo_env, 12)
 duck = 1.0 - 0.55 * np.clip(vo_env * 8, 0, 1)
 bed *= duck[:, None]
 
-mix = bed * 0.9 + vo * 1.25
-# финальный фейд
-fade = np.ones(n)
-fl = int(1.6 * SR)
+mix = bed + vo * 1.25
+fade = np.ones(n50)
+fl = int(1.4 * SR)
 fade[-fl:] = np.linspace(1, 0, fl)
 mix *= fade[:, None]
 
 peak = np.max(np.abs(mix))
 mix = mix / peak * 0.92
-pcm = (np.clip(mix, -1, 1) * 32767).astype("<i2")
-os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
-with wave.open(OUT, "wb") as w:
-    w.setnchannels(2)
-    w.setsampwidth(2)
-    w.setframerate(SR)
-    w.writeframes(pcm.tobytes())
-print("raw master →", OUT)
+write_wav(OUT, mix)
+print("raw master →", OUT, "(%.1f s)" % TARGET_DUR)
 
 # ── нормализация по громкости ────────────────────────────────────────────
 final = OUT.replace(".wav", "-14lufs.wav")
